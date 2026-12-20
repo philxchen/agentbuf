@@ -4,7 +4,7 @@ English · [简体中文](README.zh-CN.md)
 
 Exchange fixed-width numeric tables between Python tools. The producer packs rows into bytes and a small JSON reference. The consumer checks the entire batch against its own schema before it can read a single row.
 
-**M2 · In memory and on shared local storage · Python 3.11+ · Standard library only**
+**M2.1 · In memory and on shared local storage · Python 3.11+ · Standard library only**
 
 Use AgentBuf when two tools share a directory or a byte channel and need to agree on field names, types, order, and units. For example, a timing tool can send measurements to a second tool that checks the units and returns only the total to a model.
 
@@ -99,10 +99,8 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_storage_limi
 
 The second command exercises the 8 MiB memory limit. The third streams a million rows and checks the 256 MiB file limit with a sparse file. Both report peak process RSS in bytes on macOS and KiB on Linux. The payload budget excludes interpreter and allocation overhead.
 
-## Performance baseline
+## Performance
 
-The [M1 benchmark](benchmarks/README.md) compares AgentBuf, Python struct, MessagePack, Protobuf, and Arrow IPC across six synthetic workloads. For 100,000 timing records on an Apple M4 Pro, AgentBuf took a median **47.02 ms** to pack, verify, and sum one column. Starting with an existing batch, verification and summation took **7.37 ms**. These figures cover in-memory work only.
+For 100,000 timing records on an Apple M4 Pro, M2.1 cut median packing time from 39.19 ms to **14.10 ms**. Packing, verifying and summing one column took **21.31 ms** in total. For a table with an extra floating-point field, packing time fell by 9.1%. These measurements cover in-memory operations.
 
-[Inspect the measurements](benchmarks/baselines/m1/medians.csv) · [Reproduce and compare](benchmarks/README.md#reproduce-and-compare)
-
-The [M2 in-memory rerun](benchmarks/reports/m2/README.md) covers 300 trials. For 100,000 timing records, the median time to pack, verify and sum was **46.50 ms**. File publication and memory mapping are outside these timings.
+[See the M2.1 results and a separate million-row file comparison](benchmarks/reports/m2.1/README.md) · [M2 results](benchmarks/reports/m2/README.md) · [M1 baseline and methodology](benchmarks/README.md)

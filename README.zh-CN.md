@@ -4,7 +4,7 @@
 
 AgentBuf 用于在 Python 工具之间交换定长数值表。生产者把记录打包成二进制数据和一条 JSON 引用。消费者用自己预先定义的字段和单位验收整批数据，通过后才能读取第一行。
 
-**M2 · 内存与本地共享文件 · Python 3.11+ · 运行时仅依赖标准库**
+**M2.1 · 内存与本地共享文件 · Python 3.11+ · 运行时仅依赖标准库**
 
 如果两个工具共享目录或已有传输字节的通道，又需要严格核对字段名、类型、顺序和单位，就可以使用 AgentBuf。例如，计时工具把测量记录交给统计工具，后者核对单位、计算总耗时，只把汇总结果返回给模型。
 
@@ -99,10 +99,8 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_storage_limi
 
 第二条命令验证 8 MiB 内存边界，第三条命令流式发布百万行数据，再用稀疏文件验证 256 MiB 读取边界。两者均报告进程峰值 RSS。macOS 的单位为字节，Linux 的单位为 KiB。批次大小预算不包含解释器和内存分配开销。
 
-## 性能基线
+## 性能
 
-[M1 基准报告](benchmarks/RESULTS.zh-CN.md) 对比了 AgentBuf、Python struct、MessagePack、Protobuf 和 Arrow IPC 在六组模拟数据上的表现。Apple M4 Pro 上，AgentBuf 对 10 万条计时记录打包、验收并求和的中位耗时为 **47.02 ms**。若已有打包好的数据，验收与求和耗时 **7.37 ms**。两项均只计内存操作。
+在 Apple M4 Pro 上，M2.1 对 10 万条计时记录的打包中位耗时从 39.19 ms 降至 **14.10 ms**，打包、验收和单列求和总耗时为 **21.31 ms**。增加一个浮点字段后，打包耗时较 M2 下降 9.1%。这些数字仅计内存操作。
 
-[查看中位数](benchmarks/baselines/m1/medians.csv) · [复跑与对比](benchmarks/RESULTS.zh-CN.md#可复现性与边界)
-
-[M2 内存基准复测](benchmarks/reports/m2/README.md) 共记录 300 个样本。10 万条计时记录的打包、验收和求和总耗时中位数为 **46.50 ms**。计时范围不含文件发布与内存映射。
+[M2.1 跨格式结果与百万行文件补测](benchmarks/reports/m2.1/README.md) · [M2 复测](benchmarks/reports/m2/README.md) · [M1 基线与测量方法](benchmarks/RESULTS.zh-CN.md)
