@@ -32,7 +32,7 @@ class ValueDomainError(AgentBufError):
 
 
 class PublishCommittedError(AgentBufError):
-    """The target is already published. Only temporary-file cleanup failed."""
+    """The target is already published. Post-commit cleanup failed."""
 
     committed = True
 

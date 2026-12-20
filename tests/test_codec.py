@@ -117,6 +117,20 @@ class CodecTests(unittest.TestCase):
                 pack_rows(SCHEMA, [row])
             self.assertEqual(error.exception.code, code)
 
+    def test_mixed_width_bounds_and_error_order(self):
+        for code, bits in zip("bhiq", (8, 16, 32, 64)):
+            schema = (("a", "d", "u"), ("b", code, "u"), ("c", "d", "u"))
+            limit = 1 << (bits - 1)
+            rows = [(5e-324, -limit, -0.0), (2**100, limit - 1, 0.125)]
+            data, ref = pack_rows(schema, rows)
+            with read_buffer(data, ref, expected_schema=schema) as batch:
+                self.assertEqual(batch.to_list(), rows)
+            for invalid in (-limit - 1, limit, False, IntSubclass(0)):
+                with self.assertRaisesRegex(ValueDomainError, "invalid_integer"):
+                    pack_rows(schema, [(0.5, invalid, math.inf)])
+                with self.assertRaisesRegex(ValueDomainError, "invalid_double"):
+                    pack_rows(schema, [(2**53 + 1, invalid, 0.5)])
+
     def test_producer_errors_are_not_packing_errors(self):
         def broken(exc):
             yield 1
@@ -219,6 +233,29 @@ class CodecTests(unittest.TestCase):
                 pack_rows([col], [])
         with self.assertRaises(StructureError):
             pack_rows(BYTE + DOUBLE, [])
+
+    def test_schema_limits_apply_to_yielded_fields(self):
+        class Fields(list):
+            def __len__(self):
+                return 1
+
+        class Triple(tuple):
+            def __len__(self):
+                return 3
+
+        class Endless(list):
+            def __iter__(self):
+                for i in range(257):
+                    yield (f"x{i}", "b", "u")
+                raise AssertionError("read past the first excess field")
+
+        with self.assertRaisesRegex(StructureError, "invalid_schema"):
+            pack_rows(Fields(), [])
+        with self.assertRaisesRegex(StructureError, "invalid_field"):
+            pack_rows([Triple(("x", "b"))], [])
+        with self.assertRaisesRegex(LimitError, "too_many_columns"):
+            pack_rows(Endless(BYTE), [])
+        self.assertEqual(pack_rows(Fields([Triple(BYTE[0])]), [(-1,)])[0], BYTE_HEADER + b"\xff")
 
     def test_unicode_kept_verbatim(self):
         schema = [["class", "b", " µ "], ["é", "i", "秒"], ["e\u0301", "b", "μ"]]

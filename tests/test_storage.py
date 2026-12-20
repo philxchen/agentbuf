@@ -304,6 +304,37 @@ sys.exit(1)
         self.assertEqual(error.exception.code, "invalid_integer")
         self.assertEqual(list(self.parent.iterdir()), [])
 
+    def test_wide_blocks_and_mapped_projection(self):
+        # Maximum row width. A 64 KiB block contains exactly 32 rows.
+        schema = [(f"c{i}", "d", "u") for i in range(256)]
+        row = (5e-324, -0.0) * 128
+        body = json.dumps(schema, separators=(",", ":")).encode()
+        header = b"ISRROW01" + struct.pack("<I", len(body)) + body
+        record = bytes.fromhex("01000000000000000000000000000080") * 128
+        for n in (31, 32, 33, 513):
+            path = f"wide-{n}"
+            ref = publish(self.root, path, schema, (row for _ in range(n)))
+            self.assertEqual((self.root / path).read_bytes(), header + record * n)
+            with open_verified(self.root, ref, expected_schema=schema) as batch:
+                self.assertEqual(batch[30:33], [row] * min(n - 30, 3))
+                self.assertEqual(batch[-1::-100], [row] * len(range(0, n, 100)))
+                tail = batch.to_list(["c0", "c255"], start=-2)
+                for pair in tail:
+                    self.assertEqual(struct.pack("<dd", *pair), record[:16])
+                mapping = batch._data
+            if n == 513:
+                self.assertTrue(mapping.closed)
+
+    def test_failure_after_complete_blocks(self):
+        def broken():
+            for _ in range(2049):
+                yield ROWS[0]
+            raise OSError(errno.EIO, "producer")
+
+        with self.assertRaisesRegex(OSError, "producer"):
+            publish(self.root, REF.path, SCHEMA, broken())
+        self.assertEqual(list(self.parent.iterdir()), [])
+
     def test_failure_before_commit(self):
         class Abort(BaseException):
             pass
@@ -356,6 +387,23 @@ sys.exit(1)
         self.assertEqual(self.target.stat().st_nlink, 2)
         with open_verified(self.root, e.exception.ref, expected_schema=SCHEMA) as batch:
             self.assertEqual(list(batch), ROWS)
+
+    def test_directory_close_failure_after_commit(self):
+        close = os.close
+        failure = OSError(errno.EIO, "directory close")
+
+        def fail_close(fd):
+            directory = stat.S_ISDIR(os.fstat(fd).st_mode)
+            close(fd)
+            if directory:
+                raise failure
+
+        with patch("os.close", fail_close), self.assertRaises(PublishCommittedError) as e:
+            publish(self.root, "table", SCHEMA, ROWS)
+        self.assertIs(e.exception.__cause__, failure)
+        self.assertEqual(e.exception.ref, replace(REF, path="table"))
+        self.assertEqual((self.root / "table").read_bytes(), DATA)
+        self.assertEqual((self.root / "table").stat().st_nlink, 1)
 
     def test_size_and_header_before_digest(self):
         for data in (DATA[:-1], DATA + b"!", b"!" + DATA[1:]):
@@ -414,3 +462,19 @@ sys.exit(1)
             with patch("agentbuf.storage.mmap", capture), self.assertRaises(error):
                 open_verified(self.root, ref, expected_schema=SCHEMA)
             self.assertTrue(mappings[-1].closed)
+
+    def test_interrupted_float_check_releases_mapping(self):
+        data = DATA[:70] + bytes(20 * 60_000)
+        self.target.write_bytes(data)
+        ref = replace(REF, rows=60_000, nbytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        with self.target.open("rb") as stream:
+            mapping = mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ)
+        failure = KeyboardInterrupt()
+        with (
+            patch("agentbuf.storage.mmap", return_value=mapping),
+            patch("agentbuf.codec.math.isfinite", side_effect=failure),
+            self.assertRaises(KeyboardInterrupt) as error,
+        ):
+            open_verified(self.root, ref, expected_schema=SCHEMA)
+        self.assertIs(error.exception, failure)
+        self.assertTrue(mapping.closed)

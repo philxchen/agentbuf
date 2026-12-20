@@ -97,6 +97,22 @@ def parse_ref(raw: str | bytes, *, max_ref_bytes: int = 131_072) -> Reference:
     return Reference(**obj)
 
 
+def check_read(ref, expected_schema, max_bytes, *, file: bool) -> tuple[Reference, Layout]:
+    """Apply both transports' checks in the same order before any payload access."""
+    if not file or max_bytes is not None:
+        check_budget(max_bytes)
+    layout = Layout.build(expected_schema)
+    if type(ref) is not Reference:
+        ref = parse_ref(ref)
+    if file != (ref.path is not None):
+        raise StructureError("missing_path" if file else "unexpected_path")
+    if layout.schema != ref.schema:
+        raise StructureError("schema_mismatch")
+    if max_bytes is not None and ref.nbytes > max_bytes:
+        raise LimitError("batch_too_large")
+    return ref, layout
+
+
 def dump_ref(ref: Reference) -> bytes:
     """Serialize a reference as compact UTF-8, omitting absent paths."""
     if type(ref) is not Reference:

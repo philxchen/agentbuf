@@ -74,13 +74,18 @@ class BatchTests(unittest.TestCase):
             self.assertEqual(list(pending), [(0, -1.0, 40000), (1, 0.75, 10)])
 
     def test_immediate_argument_errors(self):
+        class Empty(list):
+            def __iter__(self):
+                return iter(())
+
         b = self.batch
         for columns in ("ms", b"ms", {"ms"}, {"ms": 1}, iter(["ms"]), [1]):
             with self.assertRaises(TypeError):
                 b.scan(columns)
-        for columns in ([], (), ["id", "id"], ("ms", "id")):
-            with self.assertRaises(ValueError):
-                b.scan(columns)
+        for columns in ([], (), Empty(["ms"]), ["id", "id"], ("ms", "id")):
+            for query in (b.scan, b.to_list):
+                with self.assertRaises(ValueError):
+                    query(columns)
         with self.assertRaises(KeyError):
             b.scan(["absent"])
         with self.assertRaises(KeyError):
@@ -92,6 +97,8 @@ class BatchTests(unittest.TestCase):
                 b.scan(**bounds)
             with self.assertRaises(TypeError):
                 b.column("ms", **bounds)
+            with self.assertRaises(TypeError):
+                b.to_list(**bounds)
 
     def test_close_and_suspended_iterators(self):
         with self.batch as b:

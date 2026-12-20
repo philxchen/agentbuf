@@ -13,6 +13,12 @@ from statistics import median
 from handoff import CASES, HERE, ROUNDS, SEED, digest, sources
 
 ARCHIVE = HERE / "reports/m3"
+# Both manifests bind the measured source at 618f4c9 and the two CSV files.
+# A shallow CI checkout need not contain that historic Git object.
+MANIFESTS = {
+    ARCHIVE: "1a94299297fa2d44a657d945ddf94a8c37d3553e321ee590aff25b4dc5505d80",
+    ARCHIVE / "repeat": "859e675cbc25b93ff522af66588e375a28e6fc1f6684ae33af5147c3f8f2ab3d",
+}
 TIMES = ("publish_ms", "verify_ms", "single_ms", "pair_ms", "wall_ms")
 COUNTS = ("payload_B", "ref_B", "producer_rss_B", "consumer_rss_B", "elapsed_sum", "ok_sum")
 TOTALS = {100: 4950, 10000: 2495000, 100000: 24950000, 1000000: 249500000}
@@ -29,8 +35,12 @@ def read_csv(path):
 
 
 def audit(folder):
-    meta = json.loads((folder / "metadata.json").read_text())
-    check(meta["sources"] == sources(), "source fingerprint differs from the measured code")
+    manifest = folder / "metadata.json"
+    meta = json.loads(manifest.read_text())
+    if folder.resolve() in MANIFESTS:
+        check(digest(manifest) == MANIFESTS[folder.resolve()], "M3 metadata SHA-256")
+    else:
+        check(meta["sources"] == sources(), "source fingerprint differs from the measured code")
     check((meta["rounds"], meta["seed"]) == (ROUNDS, SEED), "wrong schedule")
     for filename in ("samples.csv", "medians.csv"):
         check(digest(folder / filename) == meta["files"][filename], f"{filename} SHA-256")
@@ -81,7 +91,7 @@ def main():
     meta, groups = audit(args.folder)
     if args.pooled:
         second, rerun = audit(args.folder / "repeat")
-        for field in ("revision", "platform", "cpu", "python", "packages"):
+        for field in ("revision", "sources", "platform", "cpu", "python", "packages"):
             check(meta[field] == second[field], f"cannot pool different {field}")
         writer = csv.writer(sys.stdout, lineterminator="\n")
         writer.writerow(("format", "rows", *TIMES, *COUNTS))

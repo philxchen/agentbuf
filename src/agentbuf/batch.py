@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from mmap import mmap
+from operator import itemgetter
 from struct import Struct
 from types import TracebackType
 from typing import Self
@@ -64,7 +65,7 @@ class Batch:
     def __getitem__(self, index: int | slice) -> tuple | list[tuple]:
         data = self._payload()
         if isinstance(index, slice):
-            return list(self._scan(self._layout.row, range(*index.indices(self.rows))))
+            return self._unpack(self._layout.row, self._offsets(index))
         if type(index) is not int:
             raise TypeError("index must be an int or slice")
         if index < 0:
@@ -77,44 +78,52 @@ class Batch:
     def __iter__(self) -> Iterator[tuple]:
         return self.scan()
 
-    def _index(self, name: str) -> int:
-        if not isinstance(name, str):
-            raise TypeError("column name must be a string")
-        return self._indices[name]
-
-    def _range(self, start, stop) -> range:
-        if isinstance(start, bool) or isinstance(stop, bool):
-            raise TypeError("boolean scan bounds are invalid")
-        return range(*slice(start, stop).indices(self.rows))
-
-    def _scan(self, decoder: Struct, indices: range) -> Iterator[tuple]:
-        start = len(self._layout.header)
+    def _offsets(self, selection: slice) -> range:
+        first, stop, step = selection.indices(self.rows)
+        base = len(self._layout.header)
         width = self._layout.row.size
-        for i in indices:
-            # A paused iterator must not keep the payload alive after close().
-            yield decoder.unpack_from(self._payload(), start + width * i)
+        return range(base + width * first, base + width * stop, width * step)
 
-    def scan(self, columns=None, *, start=None, stop=None) -> Iterator[tuple]:
-        """Validate the selection now and decode projected tuples on demand."""
+    def _selection(self, columns, start, stop) -> tuple[Struct, range]:
         self._payload()
         decoder = self._layout.row
         if columns is not None:
             if not isinstance(columns, (tuple, list)):
                 raise TypeError("columns must be a list or tuple")
-            if not columns:
-                raise ValueError("empty column selection")
             indices = []
             for name in columns:
-                index = self._index(name)
+                if not isinstance(name, str):
+                    raise TypeError("column name must be a string")
+                index = self._indices[name]
                 if indices and index <= indices[-1]:
                     raise ValueError("select distinct columns in schema order")
                 indices.append(index)
+            if not indices:
+                raise ValueError("empty column selection")
             decoder = self._layout.projection(indices)
-        return self._scan(decoder, self._range(start, stop))
+        if isinstance(start, bool) or isinstance(stop, bool):
+            raise TypeError("boolean scan bounds are invalid")
+        return decoder, self._offsets(slice(start, stop))
+
+    def _scan(self, decoder: Struct, offsets: range) -> Iterator[tuple]:
+        unpack = decoder.unpack_from
+        for offset in offsets:
+            # No buffer export or payload reference survives a yield.
+            yield unpack(self._payload(), offset)
+
+    def _unpack(self, decoder: Struct, offsets: range) -> list[tuple]:
+        if offsets.step != decoder.size:
+            return list(self._scan(decoder, offsets))
+        # Only eager contiguous reads can exhaust the iterator before returning.
+        with memoryview(self._payload())[offsets.start : offsets.stop] as window:
+            return list(decoder.iter_unpack(window))
+
+    def scan(self, columns=None, *, start=None, stop=None) -> Iterator[tuple]:
+        """Validate the selection now and decode projected tuples on demand."""
+        return self._scan(*self._selection(columns, start, stop))
 
     def column(self, name: str, *, start=None, stop=None) -> Iterator[int | float]:
-        rows = self.scan((name,), start=start, stop=stop)
-        return (value for (value,) in rows)
+        return map(itemgetter(0), self.scan((name,), start=start, stop=stop))
 
     def to_list(self, columns=None, *, start=None, stop=None) -> list[tuple]:
-        return list(self.scan(columns, start=start, stop=stop))
+        return self._unpack(*self._selection(columns, start, stop))

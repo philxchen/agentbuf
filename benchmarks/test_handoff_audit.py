@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from audit_handoff import ARCHIVE, audit, digest
+from audit_handoff import ARCHIVE, audit, digest, sources
 
 
 class HandoffAuditTests(unittest.TestCase):
@@ -24,6 +24,8 @@ class HandoffAuditTests(unittest.TestCase):
         for name in ("samples.csv", "medians.csv"):
             (tmp / name).write_bytes((ARCHIVE / name).read_bytes())
         meta = json.loads((ARCHIVE / "metadata.json").read_text())
+        # Synthetic reproductions must pass the live source check before the CSV checks.
+        meta["sources"] = sources()
         for table, key, value, reason in (
             ("samples.csv", "round", "2", "trial order"),
             ("samples.csv", "elapsed_sum", "1", "wrong sums"),
@@ -44,3 +46,12 @@ class HandoffAuditTests(unittest.TestCase):
                     audit(tmp)
                 path.write_bytes((ARCHIVE / table).read_bytes())
                 meta["files"][table] = digest(path)
+
+    def test_reproduction_must_match_checkout(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        meta = json.loads((ARCHIVE / "metadata.json").read_text())
+        meta["sources"] = sources()
+        meta["sources"]["src/agentbuf/codec.py"] = "0" * 64
+        (tmp / "metadata.json").write_text(json.dumps(meta))
+        with self.assertRaisesRegex(ValueError, "source fingerprint"):
+            audit(tmp)

@@ -5,8 +5,8 @@ from io import BytesIO
 
 from .batch import Batch
 from .codec import FORMAT, Layout, check_budget, encoded_rows, verify
-from .errors import LimitError, StructureError
-from .reference import REF_VERSION, Reference, parse_ref
+from .errors import LimitError
+from .reference import REF_VERSION, Reference, check_read
 
 _DEFAULT_LIMIT = 8_388_608
 
@@ -21,11 +21,9 @@ def pack_rows(schema, rows, *, max_bytes: int = _DEFAULT_LIMIT) -> tuple[bytes, 
     max_rows = available // layout.row.size
     with BytesIO() as stream:
         stream.write(layout.header)
-        count = 0
-        for record in encoded_rows(layout, rows, max_rows):
-            stream.write(record)
-            count += 1
+        stream.writelines(encoded_rows(layout, rows, max_rows))
         data = stream.getvalue()
+    count = (len(data) - len(layout.header)) // layout.row.size
     ref = Reference(
         REF_VERSION, FORMAT, None, layout.schema, count, len(data), hashlib.sha256(data).hexdigest()
     )
@@ -38,15 +36,6 @@ def read_buffer(
     """Validate a pathless reference and its entire payload before exposing rows."""
     if type(data) is not bytes:
         raise TypeError("data must be exact bytes")
-    check_budget(max_bytes)
-    layout = Layout.build(expected_schema)
-    if type(ref) is not Reference:
-        ref = parse_ref(ref)
-    if ref.path is not None:
-        raise StructureError("unexpected_path")
-    if layout.schema != ref.schema:
-        raise StructureError("schema_mismatch")
-    if ref.nbytes > max_bytes:
-        raise LimitError("batch_too_large")
+    ref, layout = check_read(ref, expected_schema, max_bytes, file=False)
     verify(data, layout, ref.nbytes, ref.sha256)
     return Batch(data, layout, ref)

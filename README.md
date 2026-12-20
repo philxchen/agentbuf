@@ -4,11 +4,11 @@ English · [简体中文](README.zh-CN.md)
 
 Exchange fixed-width numeric tables between Python tools. The producer packs rows into bytes and a small JSON reference. The consumer checks the entire batch against its own schema before it can read a single row.
 
-**M4 · Release candidate 0.1.0rc1 · Python 3.11+ · macOS and Linux · Standard library only**
+**M4.2 · Development build 0.1.0rc2.dev0 · Python 3.11+ · macOS and Linux · Standard library only**
 
 Use AgentBuf when two tools share a directory or a byte channel and need to agree on field names, types, order, and units. For example, a timing tool can send measurements to a second tool that checks the units and returns only the total to a model.
 
-[Wire protocol and test vectors](PROTOCOL.md) · [Installed-wheel benchmark](benchmarks/reports/m4/README.md)
+[Wire protocol and test vectors](PROTOCOL.md) · [Performance and ablation results](benchmarks/reports/m4.2/README.md)
 
 ## Build and install locally
 
@@ -17,7 +17,7 @@ Run from a Git checkout using [uv](https://docs.astral.sh/uv/). The first comman
 ```sh
 uv run --no-project python -B scripts/check_release.py
 uv venv .venv
-uv pip install --no-index --no-deps dist/agentbuf-0.1.0rc1-py3-none-any.whl
+uv pip install --no-index --no-deps dist/agentbuf-0.1.0rc2.dev0-py3-none-any.whl
 .venv/bin/python -I -c 'import agentbuf; print(agentbuf.__file__)'
 ```
 
@@ -65,7 +65,7 @@ with TemporaryDirectory() as root:
         assert sum(batch.column("ms")) == 59
 ```
 
-Choose a trusted root independently of the message. Create parent directories first. Publication streams to a temporary file and commits with a hard link. An existing target raises `FileExistsError`. If temporary cleanup fails after commit, `PublishCommittedError.ref` identifies the published file. Keep files unchanged until all readers close their batches. The caller manages retention.
+Choose a trusted root independently of the message. Create parent directories first. Publication streams to a temporary file and commits with a hard link. An existing target raises `FileExistsError`. If removing the temporary name or closing the directory fails after commit, `PublishCommittedError.ref` identifies the published file. Keep files unchanged until all readers close their batches. The caller manages retention.
 
 ### Run the two-process example
 
@@ -136,6 +136,8 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 The second command exercises the 8 MiB memory limit. The third streams a million rows and checks the 256 MiB file limit with a sparse file. The fourth connects two processes with a pipe and checks that each stays below 8 MiB of traced Python allocations after imports. The three resource checks report peak process RSS in bytes on macOS and KiB on Linux. The payload budget excludes interpreter and allocation overhead.
 
 ## Performance
+
+The [M4.2 comparison](benchmarks/reports/m4.2/README.md) measures the effect of reverting each optimized module separately. Use `column` or `scan` for bounded memory. Contiguous slices and `to_list` unpack directly into a list and allocate all selected rows.
 
 The [M4 benchmark](benchmarks/reports/m4/README.md) measures the installed package with 100 rows, a batch within 16 bytes of the 8 MiB limit, and a million-row file. It checks page residency before timing cold and warm verification and measures row expansion separately. Earlier comparisons below use their original versions and workloads.
 

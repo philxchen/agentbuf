@@ -4,11 +4,11 @@
 
 AgentBuf 用于在 Python 工具之间交换定长数值表。生产者把记录打包成二进制数据和一条 JSON 引用。消费者用自己预先定义的字段和单位验收整批数据，通过后才能读取第一行。
 
-**M4 · 发布候选 0.1.0rc1 · Python 3.11+ · macOS 和 Linux · 运行时仅依赖标准库**
+**M4.2 · 开发版 0.1.0rc2.dev0 · Python 3.11+ · macOS 和 Linux · 运行时仅依赖标准库**
 
 如果两个工具共享目录或已有传输字节的通道，又需要严格核对字段名、类型、顺序和单位，就可以使用 AgentBuf。例如，计时工具把测量记录交给统计工具，后者核对单位、计算总耗时，只把汇总结果返回给模型。
 
-[协议规范与固定向量](PROTOCOL.md) · [安装包基准](benchmarks/reports/m4/README.md)
+[协议规范与固定向量](PROTOCOL.md) · [性能与消融实验](benchmarks/reports/m4.2/README.md)
 
 ## 本地构建与安装
 
@@ -17,7 +17,7 @@ AgentBuf 用于在 Python 工具之间交换定长数值表。生产者把记录
 ```sh
 uv run --no-project python -B scripts/check_release.py
 uv venv .venv
-uv pip install --no-index --no-deps dist/agentbuf-0.1.0rc1-py3-none-any.whl
+uv pip install --no-index --no-deps dist/agentbuf-0.1.0rc2.dev0-py3-none-any.whl
 .venv/bin/python -I -c 'import agentbuf; print(agentbuf.__file__)'
 ```
 
@@ -65,7 +65,7 @@ with TemporaryDirectory() as root:
         assert sum(batch.column("ms")) == 59
 ```
 
-调用方应独立指定可信根目录，提前创建父目录。发布时逐行写入临时文件，通过硬链接提交。目标已存在会触发 `FileExistsError`。如果提交后清理临时文件失败，可从 `PublishCommittedError.ref` 取得已发布文件的引用。所有消费者关闭批次前，调用方须保证文件内容不变，并自行管理保留期。
+调用方应独立指定可信根目录，提前创建父目录。发布时分块写入临时文件，通过硬链接提交。目标已存在会触发 `FileExistsError`。如果提交后删除临时文件名或关闭目录描述符失败，可从 `PublishCommittedError.ref` 取得已发布文件的引用。所有消费者关闭批次前，调用方须保证文件内容不变，并自行管理保留期。
 
 ### 双进程交接
 
@@ -136,6 +136,8 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 第二条命令验证 8 MiB 内存边界，第三条命令流式发布百万行数据，再用稀疏文件验证 256 MiB 读取边界。第四条命令用管道连接两个进程，检查各自导入模块后由 `tracemalloc` 跟踪的 Python 分配峰值是否低于 8 MiB。三项资源检查均报告进程峰值 RSS。macOS 的单位为字节，Linux 的单位为 KiB。批次大小预算不包含解释器和内存分配开销。
 
 ## 性能
+
+[M4.2 消融实验](benchmarks/reports/m4.2/README.md)逐个回退优化过的模块，测量每项改动的影响。需要控制内存时使用 `column` 或 `scan`。连续切片和 `to_list` 直接解包为列表，会一次性分配所选的全部行。
 
 [M4 基准](benchmarks/reports/m4/README.md)直接测量已安装的 wheel，覆盖 100 行、距离 8 MiB 上限仅差 16 字节的内存批次和百万行文件。每次文件验收前检查冷、热缓存的页面驻留状态，并单独计时全表展开。以下跨格式对比沿用各自的历史版本与负载。
 

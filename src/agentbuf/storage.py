@@ -7,12 +7,13 @@ import secrets
 import stat
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
+from itertools import islice
 from mmap import ACCESS_READ, mmap
 
 from .batch import Batch
-from .codec import FORMAT, Layout, check_budget, encoded_rows, verify
-from .errors import LimitError, PathError, PublishCommittedError, StructureError
-from .reference import REF_VERSION, Reference, parse_ref, path_components
+from .codec import FORMAT, Layout, encoded_rows, verify
+from .errors import PathError, PublishCommittedError, StructureError
+from .reference import REF_VERSION, Reference, check_read, path_components
 
 _DEFAULT_LIMIT = 256 << 20
 _MMAP_THRESHOLD = 1 << 20
@@ -71,13 +72,15 @@ def _write(fd: int, path: str, layout: Layout, rows) -> Reference:
     try:
         stream = cleanup.enter_context(os.fdopen(fd, "wb", closefd=False))
         digest = hashlib.sha256(layout.header)
-        count = 0
         stream.write(layout.header)
-        for record in encoded_rows(layout, rows):
-            stream.write(record)
-            digest.update(record)
-            count += 1
+        records = encoded_rows(layout, rows)
+        # Bound both the joined payload (64 KiB) and the number of small objects.
+        block_rows = min(1024, 65536 // layout.row.size)
+        while block := b"".join(islice(records, block_rows)):
+            stream.write(block)
+            digest.update(block)
         stream.flush()
+        size = stream.tell()
         os.fchmod(fd, 0o400)
         os.fsync(fd)
     except BaseException:
@@ -86,7 +89,7 @@ def _write(fd: int, path: str, layout: Layout, rows) -> Reference:
             cleanup.close()
         raise
     cleanup.close()
-    size = len(layout.header) + count * layout.row.size
+    count = (size - len(layout.header)) // layout.row.size
     return Reference(REF_VERSION, FORMAT, path, layout.schema, count, size, digest.hexdigest())
 
 
@@ -96,24 +99,27 @@ def publish(root, path: str, schema, rows) -> Reference:
     parts = path_components(path)
     layout = Layout.build(schema)
     target = parts[-1]
-    with _parent(root, parts) as parent:
-        tmp = f".agentbuf-{secrets.token_hex(16)}"
-        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
-        fd = os.open(tmp, flags, 0o600, dir_fd=parent)
-        try:
-            ref = _write(fd, path, layout, rows)
-            os.link(tmp, target, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
-        except BaseException:
-            # Only remove a temporary file created by this call. Preserve the
-            # original exception even if the filesystem also refuses cleanup.
-            with suppress(OSError):
-                os.unlink(tmp, dir_fd=parent)
-            raise
-        try:
+    committed = None
+    try:
+        with _parent(root, parts) as parent:
+            tmp = f".agentbuf-{secrets.token_hex(16)}"
+            flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
+            fd = os.open(tmp, flags, 0o600, dir_fd=parent)
+            try:
+                ref = _write(fd, path, layout, rows)
+                os.link(tmp, target, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+            except BaseException:
+                with suppress(OSError):
+                    os.unlink(tmp, dir_fd=parent)
+                raise
+            committed = ref
             os.unlink(tmp, dir_fd=parent)
-        except OSError as exc:
-            raise PublishCommittedError(ref) from exc
-        return ref
+    except OSError as exc:
+        # Both unlink and closing the pinned directory can fail after the link.
+        if committed is None:
+            raise
+        raise PublishCommittedError(committed) from exc
+    return ref
 
 
 def _read(fd: int, size: int, cleanup: ExitStack) -> bytes | mmap:
@@ -133,18 +139,8 @@ def open_verified(
 ) -> Batch:
     """Check the entire file before returning a batch. Keep mapped files stable until close."""
     root = _root_path(root)
-    if max_bytes is not None:
-        check_budget(max_bytes)
-    layout = Layout.build(expected_schema)
-    if type(ref) is not Reference:
-        ref = parse_ref(ref)
-    if ref.path is None:
-        raise StructureError("missing_path")
+    ref, layout = check_read(ref, expected_schema, max_bytes, file=True)
     parts = path_components(ref.path)
-    if layout.schema != ref.schema:
-        raise StructureError("schema_mismatch")
-    if max_bytes is not None and ref.nbytes > max_bytes:
-        raise LimitError("batch_too_large")
 
     with ExitStack() as cleanup:
         with _parent(root, parts) as parent:

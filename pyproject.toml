@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "agentbuf"
-version = "0.1.0rc1"
+version = "0.1.0rc2.dev0"
 description = "Verified exchange of fixed-width numeric tables"
 readme = "README.md"
 requires-python = ">=3.11"

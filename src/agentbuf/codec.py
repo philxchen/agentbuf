@@ -7,7 +7,7 @@ import re
 from collections.abc import Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from itertools import islice
+from itertools import accumulate, chain, islice
 from mmap import mmap
 from struct import Struct, calcsize
 from struct import error as StructError
@@ -38,15 +38,26 @@ def valid_text(value: str) -> bool:
     return type(value) is str and not _INVALID_TEXT.search(value)
 
 
+def _schema_sequence(value, limit: int):
+    if type(value) is list or type(value) is tuple:
+        return value
+    if isinstance(value, (list, tuple)) and not isinstance(value, _BAD_ITERABLES):
+        # A subclass can override both iteration and length. Bound what we consume.
+        return tuple(islice(value, limit + 1))
+    return ()
+
+
 def normalize_schema(schema) -> Schema:
-    if not isinstance(schema, (list, tuple)) or not schema:
+    schema = _schema_sequence(schema, 256)
+    if not schema:
         raise StructureError("invalid_schema")
     if len(schema) > 256:
         raise LimitError("too_many_columns")
     names = set()
     fields = []
     for field in schema:
-        if not isinstance(field, (list, tuple)) or len(field) != 3:
+        field = _schema_sequence(field, 3)
+        if len(field) != 3:
             raise StructureError("invalid_field")
         name, code, unit = field
         if not valid_text(name) or not name.isidentifier() or name in names:
@@ -78,26 +89,19 @@ class Layout:
             raise LimitError("schema_too_large")
         header = _PREFIX.pack(FORMAT.encode("ascii"), len(body)) + body
         codes = "".join(code for _, code, _ in fields)
-        offsets = []
-        position = 0
-        for code in codes:
-            offsets.append(position)
-            position += _WIDTHS[code]
-        return cls(fields, header, Struct("<" + codes), tuple(offsets))
+        offsets = tuple(accumulate(map(_WIDTHS.__getitem__, codes), initial=0))
+        return cls(fields, header, Struct("<" + codes), offsets)
 
     def projection(self, indices: list[int]) -> Struct:
         """Use padding for skipped fields, retaining a full row stride."""
+        if len(indices) == len(self.schema):
+            return self.row
         parts = ["<"]
-        position = 0
+        end = 0
         for index in indices:
-            offset = self.offsets[index]
-            if offset > position:
-                parts.append(f"{offset - position}x")
-            code = self.schema[index][1]
-            parts.append(code)
-            position = offset + _WIDTHS[code]
-        if position < self.row.size:
-            parts.append(f"{self.row.size - position}x")
+            parts.append(f"{self.offsets[index] - end}x{self.schema[index][1]}")
+            end = self.offsets[index + 1]
+        parts.append(f"{self.row.size - end}x")
         return Struct("".join(parts))
 
 
@@ -106,11 +110,11 @@ def _check_double(value) -> None:
         return
     if type(value) is int:
         try:
-            converted = float(value)
+            # Built-in float/int equality compares the exact numeric values.
+            if float(value) == value:
+                return
         except OverflowError:
             raise ValueDomainError("inexact_double") from None
-        if math.isfinite(converted) and int(converted) == value:
-            return
     raise ValueDomainError("invalid_double")
 
 
@@ -129,34 +133,37 @@ def encoded_rows(layout: Layout, rows, max_rows: int | None = None) -> Iterator[
         raise TypeError("rows must be an ordered iterable of records")
     width = len(layout.schema)
     pack = layout.row.pack
-    bounds = None
+    bounds = []
     if "d" in layout.row.format:
-        # Mixed rows must report the first invalid cell in schema order.
-        bounds = [
-            None if code == "d" else 1 << (8 * _WIDTHS[code] - 1) for _, code, _ in layout.schema
-        ]
+        # Compute signed bounds once, retaining schema order for the first error.
+        for i, (_, code, _) in enumerate(layout.schema):
+            if code == "d":
+                bounds.append((i, None, None))
+            else:
+                limit = 1 << (8 * _WIDTHS[code] - 1)
+                bounds.append((i, -limit, limit))
     for index, row in enumerate(rows):
         if max_rows is not None and index >= max_rows:
             raise LimitError("batch_too_large")
         values = row if type(row) is tuple or type(row) is list else _bounded_cells(row, width)
         if len(values) != width:
             raise ValueDomainError("row_width_mismatch")
-        if bounds is None:
+        if bounds:
+            for i, low, high in bounds:
+                value = values[i]
+                if low is None:
+                    _check_double(value)
+                elif type(value) is not int or not low <= value < high:
+                    raise ValueDomainError("invalid_integer")
+        else:
             # Struct enforces signed ranges, but also accepts bool and __index__.
             for value in values:
                 if type(value) is not int:
                     raise ValueDomainError("invalid_integer")
-            try:
-                record = pack(*values)
-            except (StructError, OverflowError):
-                raise ValueDomainError("invalid_integer") from None
-        else:
-            for value, bound in zip(values, bounds):
-                if bound is None:
-                    _check_double(value)
-                elif type(value) is not int or not -bound <= value < bound:
-                    raise ValueDomainError("invalid_integer")
+        try:
             record = pack(*values)
+        except (StructError, OverflowError):
+            raise ValueDomainError("invalid_integer") from None
         yield record
 
 
@@ -178,7 +185,8 @@ def verify(data: bytes | mmap, layout: Layout, nbytes: int, sha256: str) -> None
             with view[offset : offset + chunk_size] as chunk:
                 digest.update(chunk)
                 if floats and finite:
-                    finite = all(math.isfinite(v) for row in floats.iter_unpack(chunk) for v in row)
+                    # A Python generator traceback can pin iter_unpack's buffer on interruption.
+                    finite = all(map(math.isfinite, chain.from_iterable(floats.iter_unpack(chunk))))
     if digest.hexdigest() != sha256:
         raise IntegrityError("digest_mismatch")
     if not finite:

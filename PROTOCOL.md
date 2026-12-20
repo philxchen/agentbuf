@@ -74,7 +74,7 @@ Use a batch in a `with` block. Integer indexing yields a tuple, slicing yields a
 | `LimitError` | Reference, schema, column or payload budget exceeded |
 | `IntegrityError` | `digest_mismatch` |
 | `ValueDomainError` | Invalid cells, row width or `nonfinite_double` |
-| `PublishCommittedError` | `cleanup_failed`, with `committed=True`, `ref` and the original OS error as cause |
+| `PublishCommittedError` | `cleanup_failed` while removing the temporary name or closing the directory after commit, with `committed=True`, `ref` and the original OS error as cause |
 
 These classes derive from `AgentBufError` and expose a string `.code`. API mistakes use ordinary `TypeError`, `ValueError`, `KeyError` or `IndexError`. Existing targets raise `FileExistsError`. Missing parents raise `FileNotFoundError`. Other OS failures can propagate.
 
