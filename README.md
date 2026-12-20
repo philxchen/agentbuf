@@ -4,7 +4,7 @@ English · [简体中文](README.zh-CN.md)
 
 Exchange fixed-width numeric tables between Python tools. The producer packs rows into bytes and a small JSON reference. The consumer checks the entire batch against its own schema before it can read a single row.
 
-**M2.1 · In memory and on shared local storage · Python 3.11+ · Standard library only**
+**M3 · Two-process file handoff and in-memory batches · Python 3.11+ · Standard library only**
 
 Use AgentBuf when two tools share a directory or a byte channel and need to agree on field names, types, order, and units. For example, a timing tool can send measurements to a second tool that checks the units and returns only the total to a model.
 
@@ -52,6 +52,26 @@ with TemporaryDirectory() as root:
 
 Choose a trusted root independently of the message. Create parent directories first. Publication streams to a temporary file and commits with a hard link. An existing target raises `FileExistsError`. If temporary cleanup fails after commit, `PublishCommittedError.ref` identifies the published file. Keep files unchanged until all readers close their batches. The caller manages retention.
 
+### Run the two-process example
+
+From the repository root, pipe the [producer](examples/producer.py) into the [consumer](examples/consumer.py). The producer writes one compact JSON reference to stdout. The consumer reads stdin to EOF, verifies the file using its own root and schema, and prints only the totals. The example also checks the expected row count (2 or 1,000,000) independently of the reference. Select the million-row timing example with `--million` on both sides.
+
+```sh
+root=$(mktemp -d)
+mkdir "$root/batches" "$root/runs"
+PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --root "$root" |
+  PYTHONPATH=src uv --no-cache run --no-project python -B examples/consumer.py --root "$root"
+PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --root "$root" --million |
+  PYTHONPATH=src uv --no-cache run --no-project python -B examples/consumer.py --root "$root" --million
+```
+
+```text
+2 rows, 59 ms
+1000000 rows, sum(elapsed)=249500000 ms, sum(ok)=500000
+```
+
+The pipes carry 229 and 264 bytes respectively. The files remain under `$root` as `batches/demo.bin` (110 bytes) and `runs/timing.bin` (17,000,095 bytes). Use a fresh directory for each run. On verification failure the consumer exits nonzero and writes the reason only to stderr. The [handoff tests](tests/test_handoff.py) cover changes to data, units, and row counts.
+
 ## What the consumer checks
 
 The JSON reference carries the reference version, binary format, ordered schema, row count, byte count, and SHA-256 digest. A schema is a sequence of `(name, type_code, unit)` triples.
@@ -95,9 +115,10 @@ Use `with` to close a batch. After closing, metadata and row count remain availa
 PYTHONPATH=src uv --no-cache run --no-project python -B -m unittest discover -s tests -v
 PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_memory_limit.py
 PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_storage_limit.py
+PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 ```
 
-The second command exercises the 8 MiB memory limit. The third streams a million rows and checks the 256 MiB file limit with a sparse file. Both report peak process RSS in bytes on macOS and KiB on Linux. The payload budget excludes interpreter and allocation overhead.
+The second command exercises the 8 MiB memory limit. The third streams a million rows and checks the 256 MiB file limit with a sparse file. The fourth connects two processes with a pipe and checks that each stays below 8 MiB of traced Python allocations after imports. The three resource checks report peak process RSS in bytes on macOS and KiB on Linux. The payload budget excludes interpreter and allocation overhead.
 
 ## Performance
 

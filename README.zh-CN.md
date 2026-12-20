@@ -4,7 +4,7 @@
 
 AgentBuf 用于在 Python 工具之间交换定长数值表。生产者把记录打包成二进制数据和一条 JSON 引用。消费者用自己预先定义的字段和单位验收整批数据，通过后才能读取第一行。
 
-**M2.1 · 内存与本地共享文件 · Python 3.11+ · 运行时仅依赖标准库**
+**M3 · 双进程文件交接与内存批次 · Python 3.11+ · 运行时仅依赖标准库**
 
 如果两个工具共享目录或已有传输字节的通道，又需要严格核对字段名、类型、顺序和单位，就可以使用 AgentBuf。例如，计时工具把测量记录交给统计工具，后者核对单位、计算总耗时，只把汇总结果返回给模型。
 
@@ -52,6 +52,26 @@ with TemporaryDirectory() as root:
 
 调用方应独立指定可信根目录，提前创建父目录。发布时逐行写入临时文件，通过硬链接提交。目标已存在会触发 `FileExistsError`。如果提交后清理临时文件失败，可从 `PublishCommittedError.ref` 取得已发布文件的引用。所有消费者关闭批次前，调用方须保证文件内容不变，并自行管理保留期。
 
+### 双进程交接
+
+在仓库根目录运行下面的命令。[生产者](examples/producer.py)只向标准输出写入一条紧凑的 JSON 引用。[消费者](examples/consumer.py)从标准输入读到 EOF，按本地指定的根目录和预期字段验收，只输出汇总结果。示例还会独立核对任务要求的行数（2 或 1,000,000）。两端分别传入 `--million` 可切换到百万行计时样本。
+
+```sh
+root=$(mktemp -d)
+mkdir "$root/batches" "$root/runs"
+PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --root "$root" |
+  PYTHONPATH=src uv --no-cache run --no-project python -B examples/consumer.py --root "$root"
+PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --root "$root" --million |
+  PYTHONPATH=src uv --no-cache run --no-project python -B examples/consumer.py --root "$root" --million
+```
+
+```text
+2 rows, 59 ms
+1000000 rows, sum(elapsed)=249500000 ms, sum(ok)=500000
+```
+
+两个示例分别向管道写入 229 和 264 字节的引用。共享目录 `$root` 下保留 110 字节的 `batches/demo.bin` 和 17,000,095 字节的 `runs/timing.bin`。重复演示请使用新目录。验收失败时消费者以非零状态退出，只向标准错误写入原因。可在[交接测试](tests/test_handoff.py)中查看数据、单位和行数被篡改的样本。
+
 ## 消费者如何验收
 
 JSON 引用包含引用版本、二进制格式、有序字段定义、行数、字节数和 SHA-256 摘要。每个字段由 `(字段名, 类型码, 单位)` 三项组成。
@@ -95,9 +115,10 @@ JSON 引用包含引用版本、二进制格式、有序字段定义、行数、
 PYTHONPATH=src uv --no-cache run --no-project python -B -m unittest discover -s tests -v
 PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_memory_limit.py
 PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_storage_limit.py
+PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 ```
 
-第二条命令验证 8 MiB 内存边界，第三条命令流式发布百万行数据，再用稀疏文件验证 256 MiB 读取边界。两者均报告进程峰值 RSS。macOS 的单位为字节，Linux 的单位为 KiB。批次大小预算不包含解释器和内存分配开销。
+第二条命令验证 8 MiB 内存边界，第三条命令流式发布百万行数据，再用稀疏文件验证 256 MiB 读取边界。第四条命令用管道连接两个进程，检查各自导入模块后由 `tracemalloc` 跟踪的 Python 分配峰值是否低于 8 MiB。三项资源检查均报告进程峰值 RSS。macOS 的单位为字节，Linux 的单位为 KiB。批次大小预算不包含解释器和内存分配开销。
 
 ## 性能
 
