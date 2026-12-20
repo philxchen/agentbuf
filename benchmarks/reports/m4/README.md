@@ -14,6 +14,8 @@ Each cell is the median of ten trials across two runs. Timings are milliseconds.
 | 1M rows read cold | 17,000,095 | 264 | — | 24.77 | 69.11 | 223.50 | 44.1 | 198.4 |
 | 1M rows read warm | 17,000,095 | 264 | — | 5.93 | 69.01 | 224.51 | 44.1 | 198.4 |
 
+[Linux measurements and ten cross-platform installation checks](../m4.1/README.md)
+
 ## Scope
 
 - The [driver](../../release.py) runs five rounds per invocation. Each round starts five fresh interpreters using the installed wheel. It checks the package source against the wheel. Inputs are four integers per row, with a 95-byte header and 17-byte stride. The near-limit batch leaves 16 bytes free, too little for another row. Each size has an independent expected payload digest and sum.
