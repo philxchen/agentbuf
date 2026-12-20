@@ -1,0 +1,48 @@
+name: Linux wheel benchmark
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/benchmark.yml
+      - benchmarks/release.py
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - name: Validate and install the candidate wheel
+        run: |
+          uv run --no-project --python 3.14.3 python -B scripts/check_release.py
+          uv venv --python 3.14.3 "$RUNNER_TEMP/bench"
+          uv pip install --python "$RUNNER_TEMP/bench/bin/python" --no-index --no-deps dist/*.whl
+      - name: Run two independent series with verified page residency
+        shell: bash
+        run: |
+          cpu=$(awk -F ': ' '/^model name/ { print $2; exit }' /proc/cpuinfo)
+          test -n "$cpu"
+          for series in first repeat; do
+            "$RUNNER_TEMP/bench/bin/python" -IB benchmarks/release.py \
+              --wheel dist/*.whl --cpu "$cpu" --out "benchmarks/results/linux/$series"
+          done
+          cd benchmarks/results/linux
+          sha256sum first/*.json repeat/*.json > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-wheel-benchmark
+          path: benchmarks/results/linux/
+          if-no-files-found: error
+          retention-days: 14
