@@ -1,4 +1,5 @@
 import math
+import struct
 import sys
 import unittest
 from decimal import Decimal
@@ -79,6 +80,52 @@ class CodecTests(unittest.TestCase):
     def test_bool_in_mixed_table(self):
         with self.assertRaises(ValueDomainError):
             pack_rows(SCHEMA, [(True, 0, 0.0)])
+
+    def test_integer_row_bytes_and_input_shapes(self):
+        schema = [(code, code, "u") for code in "bhiq"]
+        values = (-128, 32767, -(2**31), 2**63 - 1)
+        record = bytes.fromhex("80 ff7f 00000080 ffffffffffffff7f")
+        data, ref = pack_rows(schema, (values, list(values), iter(values)))
+        self.assertEqual(data[-3 * len(record) :], record * 3)
+        with read_buffer(data, ref, expected_schema=schema) as batch:
+            self.assertEqual(list(batch), [values] * 3)
+
+    def test_integer_errors_in_every_column(self):
+        class Indexable:
+            def __index__(self):
+                raise AssertionError("must reject before integer coercion")
+
+        schema = [(code, code, "u") for code in "bhiq"]
+        for i, bits in enumerate((8, 16, 32, 64)):
+            bound = 1 << (bits - 1)
+            for bad in (True, IntSubclass(1), Indexable(), -bound - 1, bound, -(1 << 50000)):
+                row = [0] * 4
+                row[i] = bad
+                with self.subTest(bits=bits, kind=type(bad)):
+                    with self.assertRaises(ValueDomainError) as error:
+                        pack_rows(schema, [(0, 0, 0, 0), row])
+                    self.assertEqual(error.exception.code, "invalid_integer")
+
+    def test_mixed_row_preserves_first_error(self):
+        for row, code in (
+            ((2**63, 0, float("inf")), "invalid_integer"),
+            ((0, 2**31, 2**1024), "invalid_integer"),
+            ((0, 0, 2**1024), "inexact_double"),
+            ((True, 0), "row_width_mismatch"),
+        ):
+            with self.assertRaises(ValueDomainError) as error:
+                pack_rows(SCHEMA, [row])
+            self.assertEqual(error.exception.code, code)
+
+    def test_producer_errors_are_not_packing_errors(self):
+        def broken(exc):
+            yield 1
+            raise exc
+
+        for exc in (struct.error("producer"), OverflowError("producer")):
+            with self.assertRaises(type(exc)) as error:
+                pack_rows(BYTE, [broken(exc)])
+            self.assertIs(error.exception, exc)
 
     def test_binary64(self):
         values = [

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from itertools import islice
 from mmap import mmap
 from struct import Struct, calcsize
+from struct import error as StructError
 
 from .errors import IntegrityError, LimitError, StructureError, ValueDomainError
 
@@ -113,9 +114,7 @@ def _check_double(value) -> None:
     raise ValueDomainError("invalid_double")
 
 
-def _cells(row, width: int) -> tuple | list:
-    if type(row) in (tuple, list):
-        return row
+def _bounded_cells(row, width: int) -> tuple:
     if isinstance(row, _BAD_ITERABLES):
         raise ValueDomainError("invalid_row")
     try:
@@ -128,19 +127,37 @@ def _cells(row, width: int) -> tuple | list:
 def encoded_rows(layout: Layout, rows, max_rows: int | None = None) -> Iterator[bytes]:
     if isinstance(rows, _BAD_ITERABLES):
         raise TypeError("rows must be an ordered iterable of records")
-    bounds = [None if code == "d" else 1 << (8 * _WIDTHS[code] - 1) for _, code, _ in layout.schema]
+    width = len(layout.schema)
+    pack = layout.row.pack
+    bounds = None
+    if "d" in layout.row.format:
+        # Mixed rows must report the first invalid cell in schema order.
+        bounds = [
+            None if code == "d" else 1 << (8 * _WIDTHS[code] - 1) for _, code, _ in layout.schema
+        ]
     for index, row in enumerate(rows):
         if max_rows is not None and index >= max_rows:
             raise LimitError("batch_too_large")
-        values = _cells(row, len(bounds))
-        if len(values) != len(bounds):
+        values = row if type(row) is tuple or type(row) is list else _bounded_cells(row, width)
+        if len(values) != width:
             raise ValueDomainError("row_width_mismatch")
-        for value, bound in zip(values, bounds):
-            if bound is None:
-                _check_double(value)
-            elif type(value) is not int or not -bound <= value < bound:
-                raise ValueDomainError("invalid_integer")
-        yield layout.row.pack(*values)
+        if bounds is None:
+            # Struct enforces signed ranges, but also accepts bool and __index__.
+            for value in values:
+                if type(value) is not int:
+                    raise ValueDomainError("invalid_integer")
+            try:
+                record = pack(*values)
+            except (StructError, OverflowError):
+                raise ValueDomainError("invalid_integer") from None
+        else:
+            for value, bound in zip(values, bounds):
+                if bound is None:
+                    _check_double(value)
+                elif type(value) is not int or not -bound <= value < bound:
+                    raise ValueDomainError("invalid_integer")
+            record = pack(*values)
+        yield record
 
 
 def verify(data: bytes | mmap, layout: Layout, nbytes: int, sha256: str) -> None:

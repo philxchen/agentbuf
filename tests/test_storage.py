@@ -298,6 +298,12 @@ sys.exit(1)
                     worker.join()
                 worker.close()
 
+    def test_integer_overflow_aborts_publication(self):
+        with self.assertRaises(ValueDomainError) as error:
+            publish(self.root, REF.path, SMALL, [(-128, 32767), (127, 32768)])
+        self.assertEqual(error.exception.code, "invalid_integer")
+        self.assertEqual(list(self.parent.iterdir()), [])
+
     def test_failure_before_commit(self):
         class Abort(BaseException):
             pass
