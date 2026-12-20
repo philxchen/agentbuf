@@ -79,3 +79,9 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_memory_limit
 ```
 
 第二条命令在独立进程中验证完整的 8 MiB 边界，并报告进程峰值 RSS。macOS 的单位为字节，Linux 的单位为 KiB。批次大小预算不包含解释器和内存分配开销。
+
+## 性能基线
+
+[M1 基准报告](benchmarks/RESULTS.zh-CN.md) 对比了 AgentBuf、Python struct、MessagePack、Protobuf 和 Arrow IPC 在六组模拟数据上的表现。Apple M4 Pro 上，AgentBuf 对 10 万条计时记录打包、验收并求和的中位耗时为 **47.02 ms**。若已有打包好的数据，验收与求和耗时 **7.37 ms**。两项均只计内存操作。
+
+[查看中位数](benchmarks/baselines/m1/medians.csv) · [复跑与对比](benchmarks/RESULTS.zh-CN.md#可复现性与边界)

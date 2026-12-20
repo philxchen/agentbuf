@@ -19,3 +19,6 @@ dist/
 .DS_Store
 .env
 .env.*
+
+# Local benchmark reruns
+/benchmarks/results/

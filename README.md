@@ -79,3 +79,9 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_memory_limit
 ```
 
 The second command exercises the full 8 MiB boundary in a separate process. It reports peak process RSS in bytes on macOS and KiB on Linux. The payload budget excludes interpreter and allocation overhead.
+
+## Performance baseline
+
+The [M1 benchmark](benchmarks/README.md) compares AgentBuf, Python struct, MessagePack, Protobuf, and Arrow IPC across six synthetic workloads. For 100,000 timing records on an Apple M4 Pro, AgentBuf took a median **47.02 ms** to pack, verify, and sum one column. Starting with an existing batch, verification and summation took **7.37 ms**. These figures cover in-memory work only.
+
+[Inspect the measurements](benchmarks/baselines/m1/medians.csv) · [Reproduce and compare](benchmarks/README.md#reproduce-and-compare)
