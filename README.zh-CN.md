@@ -122,6 +122,8 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 
 ## 性能
 
+[双进程文件基准](benchmarks/reports/m3/README.md)中，AgentBuf 交接百万行合成整数记录，从进程启动、发布、验收、三次列求和到退出的中位耗时为 **492 ms**。100 行和 1 万行时，JSON 行数组和 MessagePack 的全流程耗时更低。每个组合在 Apple M4 Pro 上测量 10 次。
+
 在 Apple M4 Pro 上，M2.1 对 10 万条计时记录的打包中位耗时从 39.19 ms 降至 **14.10 ms**，打包、验收和单列求和总耗时为 **21.31 ms**。增加一个浮点字段后，打包耗时较 M2 下降 9.1%。这些数字仅计内存操作。
 
 [M2.1 跨格式结果与百万行文件补测](benchmarks/reports/m2.1/README.md) · [M2 复测](benchmarks/reports/m2/README.md) · [M1 基线与测量方法](benchmarks/RESULTS.zh-CN.md)

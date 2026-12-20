@@ -122,6 +122,8 @@ The second command exercises the 8 MiB memory limit. The third streams a million
 
 ## Performance
 
+[Two-process file benchmark](benchmarks/reports/m3/README.md) · With one million synthetic integer rows, AgentBuf took **492 ms** from process launch through publication, verification, three column sums and exit. JSON row arrays and MessagePack finished sooner at 100 and 10,000 rows. These are medians of ten trials per case on an Apple M4 Pro.
+
 For 100,000 timing records on an Apple M4 Pro, M2.1 cut median packing time from 39.19 ms to **14.10 ms**. Packing, verifying and summing one column took **21.31 ms** in total. For a table with an extra floating-point field, packing time fell by 9.1%. These measurements cover in-memory operations.
 
 [See the M2.1 results and a separate million-row file comparison](benchmarks/reports/m2.1/README.md) · [M2 results](benchmarks/reports/m2/README.md) · [M1 baseline and methodology](benchmarks/README.md)
