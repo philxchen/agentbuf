@@ -104,3 +104,5 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_storage_limi
 [M1 基准报告](benchmarks/RESULTS.zh-CN.md) 对比了 AgentBuf、Python struct、MessagePack、Protobuf 和 Arrow IPC 在六组模拟数据上的表现。Apple M4 Pro 上，AgentBuf 对 10 万条计时记录打包、验收并求和的中位耗时为 **47.02 ms**。若已有打包好的数据，验收与求和耗时 **7.37 ms**。两项均只计内存操作。
 
 [查看中位数](benchmarks/baselines/m1/medians.csv) · [复跑与对比](benchmarks/RESULTS.zh-CN.md#可复现性与边界)
+
+[M2 内存基准复测](benchmarks/reports/m2/README.md) 共记录 300 个样本。10 万条计时记录的打包、验收和求和总耗时中位数为 **46.50 ms**。计时范围不含文件发布与内存映射。

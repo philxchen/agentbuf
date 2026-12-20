@@ -104,3 +104,5 @@ The second command exercises the 8 MiB memory limit. The third streams a million
 The [M1 benchmark](benchmarks/README.md) compares AgentBuf, Python struct, MessagePack, Protobuf, and Arrow IPC across six synthetic workloads. For 100,000 timing records on an Apple M4 Pro, AgentBuf took a median **47.02 ms** to pack, verify, and sum one column. Starting with an existing batch, verification and summation took **7.37 ms**. These figures cover in-memory work only.
 
 [Inspect the measurements](benchmarks/baselines/m1/medians.csv) · [Reproduce and compare](benchmarks/README.md#reproduce-and-compare)
+
+The [M2 in-memory rerun](benchmarks/reports/m2/README.md) covers 300 trials. For 100,000 timing records, the median time to pack, verify and sum was **46.50 ms**. File publication and memory mapping are outside these timings.
