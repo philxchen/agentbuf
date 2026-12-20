@@ -1,0 +1,59 @@
+{
+  "small": {
+    "before_expand_B": 51355648,
+    "elapsed_sum": 4950,
+    "expand_ns": 8917,
+    "pack_ns": 171625,
+    "payload_B": 1795,
+    "peak_B": 51355648,
+    "ref_B": 231,
+    "rows": 100,
+    "sum_ns": 16583,
+    "verify_ns": 52292
+  },
+  "limit": {
+    "before_expand_B": 51355648,
+    "elapsed_sum": 123100520,
+    "expand_ns": 20483583,
+    "pack_ns": 96891459,
+    "payload_B": 8388592,
+    "peak_B": 120512512,
+    "ref_B": 237,
+    "rows": 493441,
+    "sum_ns": 26487167,
+    "verify_ns": 2608500
+  },
+  "file": {
+    "pack_ns": 209041417,
+    "payload_B": 17000095,
+    "peak_B": 51355648,
+    "ref_B": 264,
+    "rows": 1000000
+  },
+  "cold": {
+    "before_expand_B": 51355648,
+    "elapsed_sum": 249500000,
+    "expand_ns": 40571792,
+    "pages": 4151,
+    "payload_B": 17000095,
+    "peak_B": 209883136,
+    "ref_B": 264,
+    "resident": 0,
+    "rows": 1000000,
+    "sum_ns": 55598083,
+    "verify_ns": 8542667
+  },
+  "warm": {
+    "before_expand_B": 51355648,
+    "elapsed_sum": 249500000,
+    "expand_ns": 40662709,
+    "pages": 4151,
+    "payload_B": 17000095,
+    "peak_B": 209948672,
+    "ref_B": 264,
+    "resident": 4151,
+    "rows": 1000000,
+    "sum_ns": 55578166,
+    "verify_ns": 5641917
+  }
+}

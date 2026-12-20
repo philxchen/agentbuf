@@ -1,0 +1,7 @@
+--- a/diagnose.py
++++ b/diagnose.py
+@@ -112,3 +112 @@
+-    # The verification half of release.worker constructs a second Reference.
+-    # Retain only the first validation, done by the timed producer.
+-    change(ref, anchor, anchor + "\n        if '_regex' not in globals(): _regex=_now()-_t")
++    change(ref, anchor, anchor + "\n        _regex=_now()-_t")

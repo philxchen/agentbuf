@@ -1,5 +1,7 @@
 # M5 · C++23 packing experiment
 
+[M5.1 follow-up on Linux, first-call costs and file handoff](../m5.1/README.md) · [简体中文](../m5.1/README.zh-CN.md)
+
 2026-12-21 (Shanghai) · Apple M4 Pro · macOS 27.3 arm64 · CPython 3.14.3 · Apple Clang 21.0.0
 
 **Keep the wheel pure Python.** The [M4.2 measurements](../m4.2/README.md) identified packing as the most expensive stage for mixed rows. A temporary CPython extension cut median packing time by 53% for mixed tuples when called after converting general row iterables to tuples. The result supports further evaluation on Linux and other processors. It does not establish portable packaging or an end-to-end handoff gain.

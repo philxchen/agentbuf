@@ -1,0 +1,218 @@
+[
+  {
+    "round": 1,
+    "encoder": "python",
+    "publish_ns": 201085250,
+    "total_ns": 395734500,
+    "producer_peak_B": 29212672,
+    "payload_B": 17000095,
+    "ref_B": 264,
+    "sha256": "de74b34fd548c4e67f7ece79c86ab419e882f08f46caae5496fef1da6c838783",
+    "small_pack_ns": [
+      127750,
+      42500
+    ],
+    "limit_pack_ns": [
+      99183417,
+      96475709
+    ]
+  },
+  {
+    "round": 1,
+    "encoder": "normalized",
+    "publish_ns": 129509833,
+    "total_ns": 326493791,
+    "producer_peak_B": 29360128,
+    "payload_B": 17000095,
+    "ref_B": 264,
+    "sha256": "de74b34fd548c4e67f7ece79c86ab419e882f08f46caae5496fef1da6c838783",
+    "small_pack_ns": [
+      492042,
+      41042
+    ],
+    "limit_pack_ns": [
+      65526459,
+      63609041
+    ]
+  },
+  {
+    "round": 2,
+    "encoder": "normalized",
+    "publish_ns": 135150167,
+    "total_ns": 330285500,
+    "producer_peak_B": 29474816,
+    "payload_B": 17000095,
+    "ref_B": 264,
+    "sha256": "de74b34fd548c4e67f7ece79c86ab419e882f08f46caae5496fef1da6c838783",
+    "small_pack_ns": [
+      692083,
+      53083
+    ],
+    "limit_pack_ns": [
+      61407000,
+      65068500
+    ]
+  },
+  {
+    "round": 2,
+    "encoder": "python",
+    "publish_ns": 201585291,
+    "total_ns": 396114250,
+    "producer_peak_B": 29376512,
+    "payload_B": 17000095,
+    "ref_B": 264,
+    "sha256": "de74b34fd548c4e67f7ece79c86ab419e882f08f46caae5496fef1da6c838783",
+    "small_pack_ns": [
+      150750,
+      49708
+    ],
+    "limit_pack_ns": [
+      97659000,
+      98258833
+    ]
+  },
+  {
+    "round": 3,
+    "encoder": "python",
+    "publish_ns": 209133625,
+    "total_ns": 407391834,
+    "producer_peak_B": 29130752,
+    "payload_B": 17000095,
+    "ref_B": 264,
+    "sha256": "de74b34fd548c4e67f7ece79c86ab419e882f08f46caae5496fef1da6c838783",
+    "small_pack_ns": [
+      148333,
+      49875
+    ],
+    "limit_pack_ns": [
+      95509417,
+      98863083
+    ]
+  },
+  {
+    "round": 3,
+    "encoder": "normalized",
+    "publish_ns": 130525875,
+    "total_ns": 325193958,
+    "producer_peak_B": 29442048,
+    "payload_B": 17000095,
+    "ref_B": 264,
+    "sha256": "de74b34fd548c4e67f7ece79c86ab419e882f08f46caae5496fef1da6c838783",
+    "small_pack_ns": [
+      449458,
+      46625
+    ],
+    "limit_pack_ns": [
+      63272125,
+      67376458
+    ]
+  },
+  {
+    "round": 4,
+    "encoder": "normalized",
+    "publish_ns": 137872208,
+    "total_ns": 333830791,
+    "producer_peak_B": 29327360,
+    "payload_B": 17000095,
+    "ref_B": 264,
+    "sha256": "de74b34fd548c4e67f7ece79c86ab419e882f08f46caae5496fef1da6c838783",
+    "small_pack_ns": [
+      518916,
+      39667
+    ],
+    "limit_pack_ns": [
+      61828750,
+      60964875
+    ]
+  },
+  {
+    "round": 4,
+    "encoder": "python",
+    "publish_ns": 200287292,
+    "total_ns": 397335084,
+    "producer_peak_B": 29114368,
+    "payload_B": 17000095,
+    "ref_B": 264,
+    "sha256": "de74b34fd548c4e67f7ece79c86ab419e882f08f46caae5496fef1da6c838783",
+    "small_pack_ns": [
+      176000,
+      66375
+    ],
+    "limit_pack_ns": [
+      98492083,
+      97251125
+    ]
+  },
+  {
+    "round": 5,
+    "encoder": "python",
+    "publish_ns": 201809792,
+    "total_ns": 400237958,
+    "producer_peak_B": 29376512,
+    "payload_B": 17000095,
+    "ref_B": 264,
+    "sha256": "de74b34fd548c4e67f7ece79c86ab419e882f08f46caae5496fef1da6c838783",
+    "small_pack_ns": [
+      168250,
+      43125
+    ],
+    "limit_pack_ns": [
+      97051583,
+      93240875
+    ]
+  },
+  {
+    "round": 5,
+    "encoder": "normalized",
+    "publish_ns": 142283666,
+    "total_ns": 339528375,
+    "producer_peak_B": 29589504,
+    "payload_B": 17000095,
+    "ref_B": 264,
+    "sha256": "de74b34fd548c4e67f7ece79c86ab419e882f08f46caae5496fef1da6c838783",
+    "small_pack_ns": [
+      463750,
+      40208
+    ],
+    "limit_pack_ns": [
+      60052708,
+      59852084
+    ]
+  },
+  {
+    "round": 6,
+    "encoder": "normalized",
+    "publish_ns": 135131334,
+    "total_ns": 330490333,
+    "producer_peak_B": 29278208,
+    "payload_B": 17000095,
+    "ref_B": 264,
+    "sha256": "de74b34fd548c4e67f7ece79c86ab419e882f08f46caae5496fef1da6c838783",
+    "small_pack_ns": [
+      491083,
+      43542
+    ],
+    "limit_pack_ns": [
+      61459583,
+      61808291
+    ]
+  },
+  {
+    "round": 6,
+    "encoder": "python",
+    "publish_ns": 196258875,
+    "total_ns": 391070125,
+    "producer_peak_B": 29097984,
+    "payload_B": 17000095,
+    "ref_B": 264,
+    "sha256": "de74b34fd548c4e67f7ece79c86ab419e882f08f46caae5496fef1da6c838783",
+    "small_pack_ns": [
+      143666,
+      45042
+    ],
+    "limit_pack_ns": [
+      98678209,
+      96103584
+    ]
+  }
+]

@@ -1,0 +1,41 @@
+{
+  "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "python": "3.14.3",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+  "flags": [
+    "-std=c++23",
+    "-O3",
+    "-DNDEBUG",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-fno-fast-math",
+    "-ffp-contract=off",
+    "-fdenormal-fp-math=ieee"
+  ],
+  "extra": [
+    "-Wl,-dead_strip_dylibs"
+  ],
+  "dependencies": {
+    "m5": [
+      "libc++.1.dylib",
+      "libSystem.B.dylib"
+    ],
+    "lean": [
+      "libSystem.B.dylib"
+    ]
+  },
+  "sources": {
+    "diagnose.py": "19dca9e6a7285e1cbbe5abd82aaaf2e61df114c825466f969d49d4943b108285",
+    "evaluate.py": "972013f05d1af4c31878910db497941203783f84a8651d3109a9c195ad182b65",
+    "probe.cpp": "0c0fbf3b90e051e464050a4126f395e64874a86702b3ef5ce5af587d0bf8c32e",
+    "release.py": "27cc8f42d614c9cf269ab83c3ec16fc693065d30fe71dfa37f053307874faa96",
+    "__init__.py": "fb5d945a9ad099bc05a972199b8e57c94af19c03a5552bd33be851856cae5148",
+    "batch.py": "a340fdd6f5df68e96a09c5d5d22656a09a3cb3715cd5f8d52c69eed137ca4dbc",
+    "buffer.py": "f77837b0125c0434f572694409a3be431bcec0aa34d25668e4b4a4df79e193f4",
+    "codec.py": "f3011342d3a3770f337f4c2c6d593b8cc8a3c71d492880ee736fc6875030a352",
+    "errors.py": "c00c165eaea770d7c26ccc34ed3df8074a208e27cff0a6f9638c1b3357cbf710",
+    "reference.py": "1a82dea843a1ef8e86116203857158ebe2f0bf07237af8d77c3921de7183e100",
+    "storage.py": "930703810f1047f0114fa2ac5fa8fbaf452475c705faa85200c7724ece2a1654"
+  }
+}

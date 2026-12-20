@@ -1,0 +1,52 @@
+linux primary timings, microseconds
+python {'first': 165.084, 'second': 44.105, 'steady': 32.426, 'preload': 0.0, 'including_preload': 165.084}
+m5 {'first': 671.636, 'second': 42.48, 'steady': 25.743, 'preload': 0.0, 'including_preload': 671.636}
+preload {'first': 161.085, 'second': 41.23, 'steady': 25.694, 'preload': 519.087, 'including_preload': 681.468}
+lean {'first': 234.501, 'second': 40.209, 'steady': 25.538, 'preload': 0.0, 'including_preload': 234.501}
+lean_preload {'first': 155.982, 'second': 39.834, 'steady': 25.786, 'preload': 80.667, 'including_preload': 237.293}
+py_hex {'first': 131.084, 'second': 43.667, 'steady': 31.986, 'preload': 0.0, 'including_preload': 131.084}
+lean_hex {'first': 205.605, 'second': 37.938, 'steady': 25.795, 'preload': 0.0, 'including_preload': 205.605}
+lean m5 -65.09 56 / 56
+lean_hex m5 -69.39 56 / 56
+py_hex python -20.6 54 / 56
+lean python 42.05 1 / 56
+linux size and batches, microseconds
+100 1 {'python': 172.32, 'm5': 676.55, 'lean': 239.07} faster than python {'m5': 0, 'lean': 0}
+500 1 {'python': 247.67, 'm5': 779.76, 'lean': 279.88} faster than python {'m5': 0, 'lean': 2}
+1000 1 {'python': 346.84, 'm5': 770.72, 'lean': 360.9} faster than python {'m5': 0, 'lean': 7}
+2000 1 {'python': 549.78, 'm5': 906.06, 'lean': 467.53} faster than python {'m5': 0, 'lean': 11}
+4000 1 {'python': 937.89, 'm5': 1157.06, 'lean': 721.95} faster than python {'m5': 1, 'lean': 12}
+8000 1 {'python': 1735.05, 'm5': 1700.72, 'lean': 1215.21} faster than python {'m5': 7, 'lean': 12}
+16000 1 {'python': 3286.79, 'm5': 2666.8, 'lean': 2209.42} faster than python {'m5': 12, 'lean': 12}
+100 5 {'python': 327.26, 'm5': 807.6, 'lean': 372.88} faster than python {'m5': 0, 'lean': 1}
+100 10 {'python': 490.68, 'm5': 938.68, 'lean': 499.2} faster than python {'m5': 0, 'lean': 2}
+100 20 {'python': 808.08, 'm5': 1181.75, 'lean': 749.03} faster than python {'m5': 0, 'lean': 10}
+100 40 {'python': 1460.94, 'm5': 1719.47, 'lean': 1267.34} faster than python {'m5': 0, 'lean': 12}
+100 80 {'python': 2736.67, 'm5': 2770.22, 'lean': 2295.6} faster than python {'m5': 5, 'lean': 12}
+100 160 {'python': 5295.43, 'm5': 4824.65, 'lean': 4339.77} faster than python {'m5': 11, 'lean': 12}
+mac primary timings, microseconds
+python {'first': 138.104, 'second': 45.709, 'steady': 31.981, 'preload': 0.0, 'including_preload': 138.104}
+m5 {'first': 441.896, 'second': 41.229, 'steady': 25.601, 'preload': 0.0, 'including_preload': 441.896}
+preload {'first': 132.167, 'second': 40.334, 'steady': 26.116, 'preload': 296.209, 'including_preload': 430.521}
+lean {'first': 443.812, 'second': 41.479, 'steady': 25.705, 'preload': 0.0, 'including_preload': 443.812}
+lean_preload {'first': 137.104, 'second': 40.374, 'steady': 26.144, 'preload': 299.354, 'including_preload': 437.312}
+py_hex {'first': 114.459, 'second': 43.625, 'steady': 32.11, 'preload': 0.0, 'including_preload': 114.459}
+lean_hex {'first': 413.875, 'second': 39.875, 'steady': 25.734, 'preload': 0.0, 'including_preload': 413.875}
+lean m5 0.43 26 / 56
+lean_hex m5 -6.34 37 / 56
+py_hex python -17.12 51 / 56
+lean python 221.36 0 / 56
+mac size and batches, microseconds
+100 1 {'python': 136.6, 'm5': 445.23, 'lean': 440.35} faster than python {'m5': 0, 'lean': 0}
+500 1 {'python': 216.17, 'm5': 485.67, 'lean': 481.19} faster than python {'m5': 0, 'lean': 0}
+1000 1 {'python': 318.38, 'm5': 581.29, 'lean': 568.79} faster than python {'m5': 0, 'lean': 0}
+2000 1 {'python': 505.98, 'm5': 687.29, 'lean': 735.94} faster than python {'m5': 0, 'lean': 0}
+4000 1 {'python': 904.29, 'm5': 949.6, 'lean': 966.67} faster than python {'m5': 2, 'lean': 3}
+8000 1 {'python': 1679.73, 'm5': 1497.75, 'lean': 1484.77} faster than python {'m5': 12, 'lean': 12}
+16000 1 {'python': 3224.25, 'm5': 2521.33, 'lean': 2479.98} faster than python {'m5': 12, 'lean': 12}
+100 5 {'python': 292.27, 'm5': 592.48, 'lean': 583.48} faster than python {'m5': 0, 'lean': 0}
+100 10 {'python': 459.42, 'm5': 737.69, 'lean': 719.15} faster than python {'m5': 0, 'lean': 0}
+100 20 {'python': 781.82, 'm5': 1022.58, 'lean': 980.08} faster than python {'m5': 0, 'lean': 0}
+100 40 {'python': 1423.46, 'm5': 1528.96, 'lean': 1493.17} faster than python {'m5': 1, 'lean': 2}
+100 80 {'python': 2680.48, 'm5': 2597.93, 'lean': 2601.04} faster than python {'m5': 11, 'lean': 9}
+100 160 {'python': 5219.88, 'm5': 4612.33, 'lean': 4588.79} faster than python {'m5': 11, 'lean': 11}
