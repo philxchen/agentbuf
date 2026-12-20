@@ -1,4 +1,4 @@
-"""AgentBuf in-memory numeric table exchange."""
+"""AgentBuf numeric table exchange in memory and on disk."""
 
 from .batch import Batch
 from .buffer import pack_rows, read_buffer
@@ -13,6 +13,7 @@ from .errors import (
     VersionError,
 )
 from .reference import Reference, dump_ref, parse_ref
+from .storage import open_verified, publish
 
 __all__ = [
     "AgentBufError",
@@ -26,7 +27,9 @@ __all__ = [
     "ValueDomainError",
     "VersionError",
     "dump_ref",
+    "open_verified",
     "pack_rows",
     "parse_ref",
+    "publish",
     "read_buffer",
 ]

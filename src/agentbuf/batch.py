@@ -1,6 +1,7 @@
 """Read-only queries on a verified fixed-width batch."""
 
 from collections.abc import Iterator
+from mmap import mmap
 from struct import Struct
 from types import TracebackType
 from typing import Self
@@ -14,8 +15,8 @@ class Batch:
 
     __slots__ = ("_data", "_indices", "_layout", "_ref")
 
-    def __init__(self, data: bytes, layout: Layout, ref: Reference):
-        self._data: bytes | None = data
+    def __init__(self, data: bytes | mmap, layout: Layout, ref: Reference):
+        self._data: bytes | mmap | None = data
         self._layout = layout
         self._ref = ref
         self._indices = {field[0]: i for i, field in enumerate(layout.schema)}
@@ -41,9 +42,11 @@ class Batch:
         return self._data is None
 
     def close(self) -> None:
+        if isinstance(self._data, mmap):
+            self._data.close()
         self._data = None
 
-    def _payload(self) -> bytes:
+    def _payload(self) -> bytes | mmap:
         if self._data is None:
             raise ValueError("batch is closed")
         return self._data

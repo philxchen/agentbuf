@@ -8,6 +8,7 @@ from collections.abc import Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from itertools import islice
+from mmap import mmap
 from struct import Struct, calcsize
 
 from .errors import IntegrityError, LimitError, StructureError, ValueDomainError
@@ -142,7 +143,7 @@ def encoded_rows(layout: Layout, rows, max_rows: int | None = None) -> Iterator[
         yield layout.row.pack(*values)
 
 
-def verify(data: bytes, layout: Layout, nbytes: int, sha256: str) -> None:
+def verify(data: bytes | mmap, layout: Layout, nbytes: int, sha256: str) -> None:
     # The reference already binds nbytes to the exact header, row count and stride.
     if len(data) != nbytes:
         raise StructureError("size_mismatch")
