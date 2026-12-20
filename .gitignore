@@ -1,0 +1,21 @@
+# Local project notes
+/AGENTS.md
+/DESIGN.md
+
+# Python and development tools
+__pycache__/
+*.py[cod]
+*.so
+*.dylib
+.venv/
+.uv-cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+.DS_Store
+.env
+.env.*

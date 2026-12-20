@@ -1,0 +1,117 @@
+"""Read-only queries on a verified fixed-width batch."""
+
+from collections.abc import Iterator
+from struct import Struct
+from types import TracebackType
+from typing import Self
+
+from .codec import Layout, Schema
+from .reference import Reference
+
+
+class Batch:
+    """A verified table. Closing releases the payload and retains metadata."""
+
+    __slots__ = ("_data", "_indices", "_layout", "_ref")
+
+    def __init__(self, data: bytes, layout: Layout, ref: Reference):
+        self._data: bytes | None = data
+        self._layout = layout
+        self._ref = ref
+        self._indices = {field[0]: i for i, field in enumerate(layout.schema)}
+
+    @property
+    def schema(self) -> Schema:
+        return self._ref.schema
+
+    @property
+    def rows(self) -> int:
+        return self._ref.rows
+
+    @property
+    def nbytes(self) -> int:
+        return self._ref.nbytes
+
+    @property
+    def sha256(self) -> str:
+        return self._ref.sha256
+
+    @property
+    def closed(self) -> bool:
+        return self._data is None
+
+    def close(self) -> None:
+        self._data = None
+
+    def _payload(self) -> bytes:
+        if self._data is None:
+            raise ValueError("batch is closed")
+        return self._data
+
+    def __enter__(self) -> Self:
+        self._payload()
+        return self
+
+    def __exit__(self, exc_type, exc, tb: TracebackType | None) -> None:
+        self.close()
+
+    def __len__(self) -> int:
+        return self.rows
+
+    def __getitem__(self, index: int | slice) -> tuple | list[tuple]:
+        data = self._payload()
+        if isinstance(index, slice):
+            return list(self._scan(self._layout.row, range(*index.indices(self.rows))))
+        if type(index) is not int:
+            raise TypeError("index must be an int or slice")
+        if index < 0:
+            index += self.rows
+        if not 0 <= index < self.rows:
+            raise IndexError("row out of range")
+        layout = self._layout
+        return layout.row.unpack_from(data, len(layout.header) + index * layout.row.size)
+
+    def __iter__(self) -> Iterator[tuple]:
+        return self.scan()
+
+    def _index(self, name: str) -> int:
+        if not isinstance(name, str):
+            raise TypeError("column name must be a string")
+        return self._indices[name]
+
+    def _range(self, start, stop) -> range:
+        if isinstance(start, bool) or isinstance(stop, bool):
+            raise TypeError("boolean scan bounds are invalid")
+        return range(*slice(start, stop).indices(self.rows))
+
+    def _scan(self, decoder: Struct, indices: range) -> Iterator[tuple]:
+        start = len(self._layout.header)
+        width = self._layout.row.size
+        for i in indices:
+            # A paused iterator must not keep the payload alive after close().
+            yield decoder.unpack_from(self._payload(), start + width * i)
+
+    def scan(self, columns=None, *, start=None, stop=None) -> Iterator[tuple]:
+        """Validate the selection now and decode projected tuples on demand."""
+        self._payload()
+        decoder = self._layout.row
+        if columns is not None:
+            if not isinstance(columns, (tuple, list)):
+                raise TypeError("columns must be a list or tuple")
+            if not columns:
+                raise ValueError("empty column selection")
+            indices = []
+            for name in columns:
+                index = self._index(name)
+                if indices and index <= indices[-1]:
+                    raise ValueError("select distinct columns in schema order")
+                indices.append(index)
+            decoder = self._layout.projection(indices)
+        return self._scan(decoder, self._range(start, stop))
+
+    def column(self, name: str, *, start=None, stop=None) -> Iterator[int | float]:
+        rows = self.scan((name,), start=start, stop=stop)
+        return (value for (value,) in rows)
+
+    def to_list(self, columns=None, *, start=None, stop=None) -> list[tuple]:
+        return list(self.scan(columns, start=start, stop=stop))
