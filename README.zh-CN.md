@@ -4,9 +4,24 @@
 
 AgentBuf 用于在 Python 工具之间交换定长数值表。生产者把记录打包成二进制数据和一条 JSON 引用。消费者用自己预先定义的字段和单位验收整批数据，通过后才能读取第一行。
 
-**M3 · 双进程文件交接与内存批次 · Python 3.11+ · 运行时仅依赖标准库**
+**M4 · 发布候选 0.1.0rc1 · Python 3.11+ · macOS 和 Linux · 运行时仅依赖标准库**
 
 如果两个工具共享目录或已有传输字节的通道，又需要严格核对字段名、类型、顺序和单位，就可以使用 AgentBuf。例如，计时工具把测量记录交给统计工具，后者核对单位、计算总耗时，只把汇总结果返回给模型。
+
+[协议规范与固定向量](PROTOCOL.md) · [安装包基准](benchmarks/reports/m4/README.md)
+
+## 本地构建与安装
+
+在 Git 仓库根目录用 [uv](https://docs.astral.sh/uv/) 运行。第一条命令在仓库外的临时环境构建并验收 wheel，全部通过后将同一份文件复制到 `dist/`。后续命令供本地安装使用。
+
+```sh
+uv run --no-project python -B scripts/check_release.py
+uv venv .venv
+uv pip install --no-index --no-deps dist/agentbuf-0.1.0rc1-py3-none-any.whl
+.venv/bin/python -I -c 'import agentbuf; print(agentbuf.__file__)'
+```
+
+[CI](.github/workflows/ci.yml) 配置覆盖两个系统上的 CPython 3.11–3.15。安装包无需第三方库或 AgentBuf 原生扩展。示例和基准脚本保留在仓库中。
 
 ## 快速上手
 
@@ -121,6 +136,8 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 第二条命令验证 8 MiB 内存边界，第三条命令流式发布百万行数据，再用稀疏文件验证 256 MiB 读取边界。第四条命令用管道连接两个进程，检查各自导入模块后由 `tracemalloc` 跟踪的 Python 分配峰值是否低于 8 MiB。三项资源检查均报告进程峰值 RSS。macOS 的单位为字节，Linux 的单位为 KiB。批次大小预算不包含解释器和内存分配开销。
 
 ## 性能
+
+[M4 基准](benchmarks/reports/m4/README.md)直接测量已安装的 wheel，覆盖 100 行、距离 8 MiB 上限仅差 16 字节的内存批次和百万行文件。每次文件验收前检查冷、热缓存的页面驻留状态，并单独计时全表展开。以下跨格式对比沿用各自的历史版本与负载。
 
 [双进程文件基准](benchmarks/reports/m3/README.md)中，AgentBuf 交接百万行合成整数记录，从进程启动、发布、验收、三次列求和到退出的中位耗时为 **492 ms**。100 行和 1 万行时，JSON 行数组和 MessagePack 的全流程耗时更低。每个组合在 Apple M4 Pro 上测量 10 次。
 

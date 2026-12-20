@@ -1,0 +1,31 @@
+name: AgentBuf
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheel:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Check release tooling and archived benchmarks
+        run: |
+          uv run --no-project --python "${{ matrix.python }}" python -B -m unittest discover -s scripts -v
+          uv run --no-project --python "${{ matrix.python }}" python -B -m unittest discover -s benchmarks -v
+      - name: Build, install and test in a fresh external environment
+        run: uv run --no-project --python "${{ matrix.python }}" python -B scripts/check_release.py

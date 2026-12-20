@@ -1,4 +1,4 @@
-"""Independent ISRROW01 fixtures from DESIGN.md sections 2 and 3."""
+"""Independent ISRROW01 fixtures from PROTOCOL.md."""
 
 SCHEMA = (("id", "q", "index"), ("ms", "i", "ms"), ("score", "d", "ratio"))
 ROWS = [(9007199254740993, 42, -0.0), (-2, 17, 0.5)]

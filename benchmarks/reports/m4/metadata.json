@@ -1,0 +1,10 @@
+{
+  "started_utc": "2026-12-20T16:52:46.778361+00:00",
+  "cpu": "Apple M4 Pro",
+  "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "python": "3.14.3",
+  "agentbuf": "0.1.0rc1",
+  "page_B": 16384,
+  "wheel_sha256": "d2169f464aa4a1e3b347aeb245a63c2a2c121521f2ccba4852a04947f541dbef",
+  "script_sha256": "27cc8f42d614c9cf269ab83c3ec16fc693065d30fe71dfa37f053307874faa96"
+}

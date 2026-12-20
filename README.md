@@ -4,9 +4,24 @@ English · [简体中文](README.zh-CN.md)
 
 Exchange fixed-width numeric tables between Python tools. The producer packs rows into bytes and a small JSON reference. The consumer checks the entire batch against its own schema before it can read a single row.
 
-**M3 · Two-process file handoff and in-memory batches · Python 3.11+ · Standard library only**
+**M4 · Release candidate 0.1.0rc1 · Python 3.11+ · macOS and Linux · Standard library only**
 
 Use AgentBuf when two tools share a directory or a byte channel and need to agree on field names, types, order, and units. For example, a timing tool can send measurements to a second tool that checks the units and returns only the total to a model.
+
+[Wire protocol and test vectors](PROTOCOL.md) · [Installed-wheel benchmark](benchmarks/reports/m4/README.md)
+
+## Build and install locally
+
+Run from a Git checkout using [uv](https://docs.astral.sh/uv/). The first command builds and tests the wheel in a temporary environment outside the checkout. It copies the tested wheel to `dist/` after all checks pass. The remaining commands install that file into a separate environment for your own use.
+
+```sh
+uv run --no-project python -B scripts/check_release.py
+uv venv .venv
+uv pip install --no-index --no-deps dist/agentbuf-0.1.0rc1-py3-none-any.whl
+.venv/bin/python -I -c 'import agentbuf; print(agentbuf.__file__)'
+```
+
+[CI](.github/workflows/ci.yml) targets CPython 3.11–3.15 on both systems. The installed package needs no third-party libraries or native AgentBuf extension. The examples and benchmarks live in this repository.
 
 ## Quick start
 
@@ -121,6 +136,8 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 The second command exercises the 8 MiB memory limit. The third streams a million rows and checks the 256 MiB file limit with a sparse file. The fourth connects two processes with a pipe and checks that each stays below 8 MiB of traced Python allocations after imports. The three resource checks report peak process RSS in bytes on macOS and KiB on Linux. The payload budget excludes interpreter and allocation overhead.
 
 ## Performance
+
+The [M4 benchmark](benchmarks/reports/m4/README.md) measures the installed package with 100 rows, a batch within 16 bytes of the 8 MiB limit, and a million-row file. It checks page residency before timing cold and warm verification and measures row expansion separately. Earlier comparisons below use their original versions and workloads.
 
 [Two-process file benchmark](benchmarks/reports/m3/README.md) · With one million synthetic integer rows, AgentBuf took **492 ms** from process launch through publication, verification, three column sums and exit. JSON row arrays and MessagePack finished sooner at 100 and 10,000 rows. These are medians of ten trials per case on an Apple M4 Pro.
 

@@ -1,0 +1,68 @@
+"""Exercise the release checks with synthetic local files and wheel contents."""
+
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from check_release import audit_file, audit_wheel
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_private_material(self):
+        for path in ("DESIGN.md", "notes/AGENTS.md", "mod.so", "cache/x.pyc", "a.whl", ".env"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                audit_file(path, b"")
+        for data in (b"/" + b"Users/example/file", b"/" + b"home/example", b"file:" + b"///tmp/a"):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                audit_file("README.md", data)
+
+    def test_wheel(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        pkg = folder / "src/agentbuf"
+        pkg.mkdir(parents=True)
+        (pkg / "__init__.py").write_bytes(b"")
+        info = "agentbuf-1.0.dist-info/"
+        wheel = folder / "agentbuf-1.0-py3-none-any.whl"
+        good = {
+            "agentbuf/__init__.py": b"",
+            info + "WHEEL": b"Root-Is-Purelib: true\nTag: py3-none-any\n",
+            info + "METADATA": b"Name: agentbuf\nVersion: 1.0\nRequires-Python: >=3.11\n",
+            info + "RECORD": b"",
+        }
+        for change in (
+            {},
+            {"agentbuf/x.so": b""},
+            {"agentbuf/__init__.py": b"import other"},
+            {"extra.pth": b""},
+            {info + "METADATA": good[info + "METADATA"] + b"Requires-Dist: other\n"},
+            {info + "WHEEL": b"Root-Is-Purelib: false\nTag: py3-none-any\n"},
+        ):
+            with self.subTest(change=change), zipfile.ZipFile(wheel, "w") as archive:
+                for name, data in (good | change).items():
+                    archive.writestr(name, data)
+            if change:
+                with self.assertRaises(ValueError):
+                    audit_wheel(wheel, folder, "1.0")
+            else:
+                audit_wheel(wheel, folder, "1.0")
+
+
+class ProtocolTests(unittest.TestCase):
+    def test_published_examples(self):
+        import hashlib
+        import json
+        import re
+        import runpy
+
+        root = Path(__file__).resolve().parents[1]
+        vectors = runpy.run_path(str(root / "tests/vectors.py"))
+        doc = (root / "PROTOCOL.md").read_text()
+        (message,) = re.findall(r"```json\n(.+?)\n```", doc, re.DOTALL)
+        ref = json.loads(vectors["WIRE"])
+        self.assertEqual(json.loads(message), ref | {"path": "batches/demo.bin"})
+        first, second = map(bytes.fromhex, re.findall(r"```hex\n(.+?)\n```", doc, re.DOTALL))
+        self.assertEqual(first, vectors["DATA"])
+        self.assertEqual(second, vectors["HEADER"] + bytes.fromhex("8000807fff7f"))
+        for data in (first, second, vectors["HEADER"]):
+            self.assertIn(hashlib.sha256(data).hexdigest(), doc)
