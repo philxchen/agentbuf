@@ -283,9 +283,53 @@ with agentbuf.read_buffer(data, ref, expected_schema=schema) as b:
             self.assertEqual(meta["Name"], "agentbuf-native")
             self.assertEqual(meta["License-Expression"], "Apache-2.0")
             self.assertEqual(meta.get_all("License-File"), ["LICENSE"])
+            self.assertEqual(meta["Description-Content-Type"], "text/markdown")
+            self.assertIn("agentbuf-native", meta.get_payload())
             self.assertEqual(
                 (info_dir / "licenses/LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes()
             )
+
+    def test_sdist_build_and_isolated_wheel_roundtrip(self):
+        import tarfile
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sdist_dir = Path(tmp) / "sdist"
+            sdist_name = backend.build_sdist(str(sdist_dir))
+            self.assertTrue(sdist_name.startswith("agentbuf_native-"))
+            self.assertTrue(sdist_name.endswith(".tar.gz"))
+            unpack_root = Path(tmp) / "isolated"
+            unpack_root.mkdir()
+            with tarfile.open(sdist_dir / sdist_name, "r:gz") as tf:
+                tf.extractall(unpack_root, filter="data")
+            (extracted,) = unpack_root.iterdir()
+            self.assertTrue((extracted / "LICENSE").is_file())
+            self.assertTrue((extracted / "PKG-INFO").is_file())
+            self.assertTrue((extracted / "README.md").is_file())
+            wheel_out = Path(tmp) / "wheels"
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-IB",
+                    "-c",
+                    "import sys; sys.path.insert(0, sys.argv[1]); import backend; backend.build_wheel(sys.argv[2])",
+                    str(extracted),
+                    str(wheel_out),
+                ],
+                cwd=extracted,
+                check=True,
+            )
+            (whl,) = wheel_out.glob("agentbuf_native-*.whl")
+            with zipfile.ZipFile(whl) as zf:
+                names = set(zf.namelist())
+                self.assertIn("agentbuf_native/__init__.py", names)
+                self.assertIn("agentbuf_native/py.typed", names)
+                self.assertIn("agentbuf_native/_native.pyi", names)
+                self.assertTrue(any(n.endswith("licenses/LICENSE") for n in names))
+                meta_entry = next(n for n in names if n.endswith(".dist-info/METADATA"))
+                meta = BytesParser().parsebytes(zf.read(meta_entry))
+                self.assertEqual(meta["Description-Content-Type"], "text/markdown")
+                self.assertIn("agentbuf-native", meta.get_payload())
 
     def test_pack_seq_finite_doubles_and_native_iterators(self):
         self.assertTrue(preload(required=True))

@@ -14,7 +14,7 @@
 [![Verified: Z3 + Hypothesis + ASan](https://img.shields.io/badge/verified-Z3%20%2B%20Hypothesis%20%2B%20ASan-10B981)](verification/README.zh-CN.md)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-0F172A)](LICENSE)
 
-[English](README.md) · 简体中文 · [线协议规范 (`AGBUF001`)](PROTOCOL.md) · [性能基准](benchmarks/README.zh-CN.md) · [验证与保障](verification/README.zh-CN.md) · [双进程示例](examples/) · [更新日志](CHANGELOG.md)
+[English](README.md) · 简体中文 · [线协议规范 (`AGBUF001`)](PROTOCOL.md) · [原生加速包](native/README.md) · [性能基准](benchmarks/README.zh-CN.md) · [验证与保障](verification/README.zh-CN.md) · [安全策略](SECURITY.md) · [双进程示例](examples/) · [更新日志](CHANGELOG.md)
 
 </div>
 
@@ -45,7 +45,15 @@ AgentBuf 是一个零第三方依赖的 Python 定长数值表二进制交接库
 
 ## 快速上手
 
-在 Git 仓库根目录用 [uv](https://docs.astral.sh/uv/) 直接运行内存缓冲打包与验收（`pack_rows` + `read_buffer`）：
+从 PyPI 安装（零第三方运行时依赖；如需可选 C++23 加速可同时安装 `agentbuf-native`）：
+
+```sh
+uv pip install agentbuf
+# 可选 C++23 原生加速包：
+uv pip install agentbuf agentbuf-native
+```
+
+或在 Git 仓库根目录用 [uv](https://docs.astral.sh/uv/) 直接运行内存缓冲打包与验收（`pack_rows` + `read_buffer`）：
 
 ```sh
 PYTHONPATH=src uv --no-cache run --no-project python -B - <<'PY'
@@ -107,6 +115,15 @@ PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --r
 
 两条命令通过管道分别传送 192 字节和 222 字节引用，并在 `$root` 下生成 `batches/demo.bin`（80 B）与 `runs/timing.bin`（17,000,040 B）。重复运行请新建目录。验收失败时消费者非零退出，只向 stderr 输出错误码或异常名。[test_handoff.py](tests/test_handoff.py) 覆盖了数据篡改、单位修改与行数不符等反例。
 
+### MCP 双工具交接示例
+
+[mcp_tools.py](examples/mcp_tools.py) 演示了两个本地 Model Context Protocol (MCP) JSON-RPC 2.0 工具通过 Agent 上下文交接 10 万至 100 万行遥测数据（不在模型上下文中传递原始大数组，并支持用 `--tamper-unit` 演示 `ms` $\rightarrow$ `us` 单位漂移的 Fail-Closed 拦截）：
+
+```sh
+PYTHONPATH=src uv --no-cache run --no-project python -B examples/mcp_tools.py --rows 1000000
+PYTHONPATH=src uv --no-cache run --no-project python -B examples/mcp_tools.py --rows 1000 --tamper-unit
+```
+
 ## 格式对比
 
 下表汇总 4 列整数计时样本的实测对比（`Apple M4 Pro`、`macOS 27.3` arm64、`CPython 3.14.3`、每格 10 轮、未压缩载荷、开启完整验收）。完整数据集与方法见 [AGBUF001 跨格式报告](benchmarks/reports/agbuf001-cross-format/README.zh-CN.md) 与 [Linux CI 报告](benchmarks/reports/agbuf001-linux-ci/README.zh-CN.md)。
@@ -152,7 +169,7 @@ JSON 引用固定只有 5 个键：`version`（`1`）、`path`（内存批次为
 | `batch.scan(columns=None, *, start=None, stop=None)` | 按字段原顺序惰性产出元组（`to_list(...)` 物化为列表）。 |
 | `preload(*, required=False)` | 供常驻 worker 提前加载 `agentbuf-native`；缺失且 `required=True` 时抛出 `ImportError`。 |
 
-建议用 `with` 管理 `Batch`。关闭后元信息（`schema`、`rows`、`nbytes`、`sha256`、`closed`）和 `len(batch)` 仍可读，再读数据或继续未完结的迭代器会抛出 `ValueError`。所有协议错误均继承自 `AgentBufError`，并带有 [PROTOCOL.md](PROTOCOL.md) 封闭表中的 31 个 `.code` 之一（`VersionError`、`StructureError`、`PathError`、`LimitError`、`IntegrityError`、`ValueDomainError`、`PublishCommittedError`）。
+建议用 `with` 管理 `Batch`。关闭后元信息（`schema`、`rows`、`nbytes`、`sha256`、`closed`）和 `len(batch)` 仍可读，再读数据或继续未完结的迭代器会抛出 `ValueError`。`agentbuf` 与 `agentbuf-native` 均内置 PEP 561 `py.typed` 静态类型标注。所有协议错误均继承自 `AgentBufError`，并带有 [PROTOCOL.md](PROTOCOL.md) 封闭表中的 31 个 `.code` 之一（`VersionError`、`StructureError`、`PathError`、`LimitError`、`IntegrityError`、`ValueDomainError`、`PublishCommittedError`）。
 
 ## 限制与非目标
 

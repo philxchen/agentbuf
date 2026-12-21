@@ -1,11 +1,13 @@
 """AGBUF001 wire layout, bounded row encoding, and verification."""
 
+from __future__ import annotations
+
 import hashlib
 import importlib
 import json
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from itertools import accumulate, chain, islice
@@ -13,6 +15,7 @@ from mmap import mmap
 from struct import Struct, calcsize
 from struct import error as StructError
 from types import GeneratorType
+from typing import Any, TypeAlias
 
 from .errors import IntegrityError, LimitError, StructureError, ValueDomainError
 
@@ -37,8 +40,12 @@ _NATIVE_EXPORTS = (
     "iter_column",
     "iter_scan",
 )
-_native_state: object | bool | None = None
-Schema = tuple[tuple[str, str, str], ...]
+_native_state: Any = None
+Scalar: TypeAlias = int | float
+RowTuple: TypeAlias = tuple[Scalar, ...]
+Schema: TypeAlias = tuple[tuple[str, str, str], ...]
+SchemaInput: TypeAlias = Sequence[tuple[str, str, str] | list[str]]
+RowsInput: TypeAlias = Iterable[Iterable[Scalar]]
 
 
 def check_budget(value: int) -> None:
@@ -48,7 +55,7 @@ def check_budget(value: int) -> None:
         raise ValueError("budget must be nonnegative")
 
 
-def compact_json(obj) -> bytes:
+def compact_json(obj: Any) -> bytes:
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
@@ -56,7 +63,7 @@ def valid_text(value: str) -> bool:
     return type(value) is str and not _INVALID_TEXT.search(value)
 
 
-def loaded_native():
+def loaded_native() -> Any:
     return _native_state if _native_state else None
 
 
@@ -81,13 +88,13 @@ def preload(*, required: bool = False) -> bool:
     return True
 
 
-def get_native():
+def get_native() -> Any:
     if _native_state is None:
         preload(required=False)
     return _native_state if _native_state else None
 
 
-def validate_schema(schema) -> tuple[Schema, bytes, str, int, bool]:
+def validate_schema(schema: SchemaInput) -> tuple[Schema, bytes, str, int, bool]:
     """Validate schema rules and return (schema, canonical_json, codes, stride, has_double)."""
     if type(schema) not in _TUPLE_OR_LIST or not schema:
         raise StructureError("invalid_schema")
@@ -137,7 +144,7 @@ class Layout:
     double_offsets: bytes
 
     @classmethod
-    def build(cls, schema) -> "Layout":
+    def build(cls, schema: SchemaInput) -> Layout:
         fields_t, body, codes, _, has_double = validate_schema(schema)
         header = MAGIC + hashlib.sha256(body).digest()
         offsets = tuple(accumulate((_WIDTHS[code] for code in codes), initial=0))
@@ -180,7 +187,7 @@ class Layout:
         return Struct("".join(parts))
 
 
-def _check_double(value) -> None:
+def _check_double(value: object) -> None:
     if type(value) is float and math.isfinite(value):
         return
     if type(value) is int:
@@ -193,7 +200,7 @@ def _check_double(value) -> None:
     raise ValueDomainError("invalid_double")
 
 
-def _bounded_cells(row, width: int) -> tuple:
+def _bounded_cells(row: Any, width: int) -> tuple[Any, ...]:
     if isinstance(row, _BAD_ITERABLES):
         raise ValueDomainError("invalid_row")
     try:
@@ -203,7 +210,12 @@ def _bounded_cells(row, width: int) -> tuple:
     return tuple(islice(cells, width + 1))
 
 
-def _pack_values(values, width: int, bounds, pack) -> bytes:
+def _pack_values(
+    values: Sequence[Any],
+    width: int,
+    bounds: tuple[tuple[int, int | None, int | None], ...],
+    pack: Any,
+) -> bytes:
     if len(values) != width:
         raise ValueDomainError("row_width_mismatch")
     if bounds:
@@ -224,7 +236,7 @@ def _pack_values(values, width: int, bounds, pack) -> bytes:
         raise ValueDomainError("invalid_integer") from None
 
 
-def pack_record(layout: Layout, row, native=None) -> bytes:
+def pack_record(layout: Layout, row: Any, native: Any = None) -> bytes:
     width = len(layout.schema)
     if type(row) in _TUPLE_OR_LIST:
         return _pack_values(row, width, layout.bounds, layout.row.pack)
@@ -238,7 +250,7 @@ def pack_record(layout: Layout, row, native=None) -> bytes:
     return _pack_values(values, width, layout.bounds, layout.row.pack)
 
 
-def pack_python_block(layout: Layout, it, limit: int) -> tuple[bytes, int]:
+def pack_python_block(layout: Layout, it: Iterator[Any], limit: int) -> tuple[bytes, int]:
     width = len(layout.schema)
     bounds = layout.bounds
     pack = layout.row.pack
@@ -274,7 +286,9 @@ def pack_python_block(layout: Layout, it, limit: int) -> tuple[bytes, int]:
     return b"".join(parts), len(parts)
 
 
-def pack_python_tail(layout: Layout, it, limit: int, prefix: bytes) -> tuple[bytes, int]:
+def pack_python_tail(
+    layout: Layout, it: Iterator[Any], limit: int, prefix: bytes
+) -> tuple[bytes, int]:
     chunks = [prefix]
     remaining = limit
     chunk_rows = max(4096, 65536 // layout.row.size)
@@ -292,7 +306,13 @@ def pack_python_tail(layout: Layout, it, limit: int, prefix: bytes) -> tuple[byt
 
 
 def _finish_native_fallback(
-    native, layout: Layout, it, remaining: int, data: bytes, packed: int, fallback
+    native: Any,
+    layout: Layout,
+    it: Iterator[Any],
+    remaining: int,
+    data: bytes,
+    packed: int,
+    fallback: Any,
 ) -> tuple[bytes, int]:
     chunks = [data, pack_record(layout, fallback, native)]
     added = 1
@@ -312,7 +332,7 @@ def _finish_native_fallback(
 
 
 def pack_with_native(
-    native, layout: Layout, it, limit: int, prefix: bytes = b""
+    native: Any, layout: Layout, it: Iterator[Any], limit: int, prefix: bytes = b""
 ) -> tuple[bytes, int]:
     res = native.pack_batch(layout.codes_bytes, layout.row.size, it, limit, prefix)
     if len(res) == 2:
@@ -322,7 +342,7 @@ def pack_with_native(
 
 
 def pack_seq_with_native(
-    native, layout: Layout, seq, start_idx: int, limit: int, prefix: bytes = b""
+    native: Any, layout: Layout, seq: Sequence[Any], start_idx: int, limit: int, prefix: bytes = b""
 ) -> tuple[bytes, int]:
     res = native.pack_seq(layout.codes_bytes, layout.row.size, seq, start_idx, limit, prefix)
     if len(res) == 2:
@@ -334,7 +354,7 @@ def pack_seq_with_native(
 
 
 def verify(
-    data: bytes | mmap, layout: Layout, expected_nbytes: int, sha256: str, *, native=None
+    data: bytes | mmap, layout: Layout, expected_nbytes: int, sha256: str, *, native: Any = None
 ) -> None:
     if len(data) != expected_nbytes:
         raise StructureError("size_mismatch")

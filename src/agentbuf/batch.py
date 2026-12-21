@@ -1,14 +1,27 @@
 """Read-only queries on a verified fixed-width batch."""
 
+from __future__ import annotations
+
 from collections.abc import Iterator
 from mmap import mmap
 from operator import itemgetter
 from struct import Struct
 from types import TracebackType
-from typing import Self
+from typing import Any, Self, TypeAlias, overload
 
-from .codec import HEADER_SIZE, NATIVE_THRESHOLD, Layout, Schema, get_native, loaded_native
+from .codec import (
+    HEADER_SIZE,
+    NATIVE_THRESHOLD,
+    Layout,
+    RowTuple,
+    Scalar,
+    Schema,
+    get_native,
+    loaded_native,
+)
 from .reference import Reference
+
+ColumnSelection: TypeAlias = tuple[str, ...] | list[str]
 
 
 class Batch:
@@ -16,7 +29,7 @@ class Batch:
 
     __slots__ = ("_data", "_indices", "_layout", "_open_flag", "_ref")
 
-    def __init__(self, data: bytes | mmap, layout: Layout, ref: Reference):
+    def __init__(self, data: bytes | mmap, layout: Layout, ref: Reference) -> None:
         self._data: bytes | mmap | None = data
         self._layout = layout
         self._ref = ref
@@ -54,7 +67,7 @@ class Batch:
             raise ValueError("batch is closed")
         return self._data
 
-    def _native(self):
+    def _native(self) -> Any:
         native = loaded_native()
         if native is None and self.rows > NATIVE_THRESHOLD:
             native = get_native()
@@ -64,13 +77,24 @@ class Batch:
         self._payload()
         return self
 
-    def __exit__(self, exc_type, exc, tb: TracebackType | None) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         self.close()
 
     def __len__(self) -> int:
         return self.rows
 
-    def __getitem__(self, index: int | slice) -> tuple | list[tuple]:
+    @overload
+    def __getitem__(self, index: int) -> RowTuple: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> list[RowTuple]: ...
+
+    def __getitem__(self, index: int | slice) -> RowTuple | list[RowTuple]:
         data = self._payload()
         if isinstance(index, slice):
             return self._unpack(self._layout.row, self._offsets(index))
@@ -82,7 +106,7 @@ class Batch:
             raise IndexError("row out of range")
         return self._layout.row.unpack_from(data, HEADER_SIZE + index * self._layout.row.size)
 
-    def __iter__(self) -> Iterator[tuple]:
+    def __iter__(self) -> Iterator[RowTuple]:
         return self.scan()
 
     def _offsets(self, selection: slice) -> range:
@@ -90,7 +114,12 @@ class Batch:
         width = self._layout.row.size
         return range(HEADER_SIZE + width * first, HEADER_SIZE + width * stop, width * step)
 
-    def _selection(self, columns, start, stop) -> tuple[list[int] | None, Struct, range]:
+    def _selection(
+        self,
+        columns: ColumnSelection | None,
+        start: int | None,
+        stop: int | None,
+    ) -> tuple[list[int] | None, Struct, range]:
         self._payload()
         decoder = self._layout.row
         indices: list[int] | None = None
@@ -112,13 +141,15 @@ class Batch:
             raise TypeError("boolean scan bounds are invalid")
         return indices, decoder, self._offsets(slice(start, stop))
 
-    def _scan_strided(self, decoder: Struct, offsets: range) -> Iterator[tuple]:
+    def _scan_strided(self, decoder: Struct, offsets: range) -> Iterator[RowTuple]:
         unpack = decoder.unpack_from
         for offset in offsets:
             # No buffer export or payload reference survives a yield.
             yield unpack(self._payload(), offset)
 
-    def _scan_py(self, decoder: Struct, start_byte: int, stride: int, count: int) -> Iterator[tuple]:
+    def _scan_py(
+        self, decoder: Struct, start_byte: int, stride: int, count: int
+    ) -> Iterator[RowTuple]:
         open_flag = self._open_flag
         if not open_flag[0]:
             raise ValueError("batch is closed")
@@ -141,7 +172,7 @@ class Batch:
 
     def _column_py(
         self, decoder: Struct, start_byte: int, stride: int, count: int
-    ) -> Iterator[int | float]:
+    ) -> Iterator[Scalar]:
         open_flag = self._open_flag
         if not open_flag[0]:
             raise ValueError("batch is closed")
@@ -163,14 +194,20 @@ class Batch:
         if not open_flag[0]:
             raise ValueError("batch is closed")
 
-    def _unpack(self, decoder: Struct, offsets: range) -> list[tuple]:
+    def _unpack(self, decoder: Struct, offsets: range) -> list[RowTuple]:
         if offsets.step != self._layout.row.size:
             return list(self._scan_strided(decoder, offsets))
         # Only eager contiguous reads can exhaust the iterator before returning.
         with memoryview(self._payload())[offsets.start : offsets.stop] as window:
             return list(decoder.iter_unpack(window))
 
-    def scan(self, columns=None, *, start=None, stop=None) -> Iterator[tuple]:
+    def scan(
+        self,
+        columns: ColumnSelection | None = None,
+        *,
+        start: int | None = None,
+        stop: int | None = None,
+    ) -> Iterator[RowTuple]:
         """Validate the selection now and decode projected tuples on demand."""
         indices, decoder, offsets = self._selection(columns, start, stop)
         stride = self._layout.row.size
@@ -196,7 +233,13 @@ class Batch:
             )
         return self._scan_py(decoder, offsets.start, stride, count)
 
-    def column(self, name: str, *, start=None, stop=None) -> Iterator[int | float]:
+    def column(
+        self,
+        name: str,
+        *,
+        start: int | None = None,
+        stop: int | None = None,
+    ) -> Iterator[Scalar]:
         data = self._payload()
         if not isinstance(name, str):
             raise TypeError("column name must be a string")
@@ -220,6 +263,12 @@ class Batch:
             )
         return self._column_py(self._layout.projection([col_index]), start_byte, stride, count)
 
-    def to_list(self, columns=None, *, start=None, stop=None) -> list[tuple]:
+    def to_list(
+        self,
+        columns: ColumnSelection | None = None,
+        *,
+        start: int | None = None,
+        stop: int | None = None,
+    ) -> list[RowTuple]:
         _, decoder, offsets = self._selection(columns, start, stop)
         return self._unpack(decoder, offsets)

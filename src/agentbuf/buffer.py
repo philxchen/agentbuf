@@ -1,5 +1,7 @@
 """Size-limited in-memory handoff."""
 
+from __future__ import annotations
+
 import hashlib
 from types import GeneratorType
 
@@ -12,6 +14,8 @@ from .codec import (
     HEADER_SIZE,
     NATIVE_THRESHOLD,
     Layout,
+    RowsInput,
+    SchemaInput,
     check_budget,
     get_native,
     loaded_native,
@@ -28,7 +32,9 @@ from .reference import VERSION, Reference, check_read
 _sha256 = hashlib.sha256
 
 
-def pack_rows(schema, rows, *, max_bytes: int = _DEFAULT_LIMIT) -> tuple[bytes, Reference]:
+def pack_rows(
+    schema: SchemaInput, rows: RowsInput, *, max_bytes: int = _DEFAULT_LIMIT
+) -> tuple[bytes, Reference]:
     """Encode a single pass over rows. The byte budget includes the header."""
     check_budget(max_bytes)
     layout = Layout.build(schema)
@@ -40,12 +46,12 @@ def pack_rows(schema, rows, *, max_bytes: int = _DEFAULT_LIMIT) -> tuple[bytes, 
         raise TypeError("rows must be an ordered iterable of records")
     is_seq = type(rows) in _TUPLE_OR_LIST
     native = loaded_native()
-    if native is None and is_seq and len(rows) > NATIVE_THRESHOLD < max_rows:
+    if native is None and is_seq and len(rows) > NATIVE_THRESHOLD < max_rows:  # type: ignore[arg-type]
         native = get_native()
     if native:
         if is_seq:
-            data, count = pack_seq_with_native(native, layout, rows, 0, max_rows, layout.header)
-            if count == max_rows and len(rows) > max_rows:
+            data, count = pack_seq_with_native(native, layout, rows, 0, max_rows, layout.header)  # type: ignore[arg-type]
+            if count == max_rows and len(rows) > max_rows:  # type: ignore[arg-type]
                 raise LimitError("batch_too_large")
             return data, Reference(VERSION, None, layout.schema, count, _sha256(data).hexdigest())
         it = iter(rows)
@@ -80,7 +86,11 @@ def pack_rows(schema, rows, *, max_bytes: int = _DEFAULT_LIMIT) -> tuple[bytes, 
 
 
 def read_buffer(
-    data: bytes, ref: Reference | str | bytes, *, expected_schema, max_bytes: int = _DEFAULT_LIMIT
+    data: bytes,
+    ref: Reference | str | bytes,
+    *,
+    expected_schema: SchemaInput,
+    max_bytes: int = _DEFAULT_LIMIT,
 ) -> Batch:
     """Validate a buffer reference and its entire payload before exposing rows."""
     if type(data) is not bytes:

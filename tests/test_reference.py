@@ -277,6 +277,37 @@ class ReferenceTests(unittest.TestCase):
                             found_codes.add(branch.value)
         self.assertEqual(found_codes, expected_codes)
 
+    def test_pep561_marker_and_public_annotations(self):
+        import inspect
+        import typing
+        from pathlib import Path
+        import agentbuf
+
+        pkg_dir = Path(agentbuf.__file__).resolve().parent
+        self.assertTrue((pkg_dir / "py.typed").is_file())
+        ns = vars(agentbuf)
+        for name in agentbuf.__all__:
+            obj = getattr(agentbuf, name)
+            if inspect.isfunction(obj):
+                self.assertTrue(typing.get_type_hints(obj), name)
+            elif inspect.isclass(obj):
+                typing.get_type_hints(obj, localns=ns)
+                self.assertTrue(typing.get_type_hints(obj.__init__, localns=ns), name)
+        for method in (
+            "close",
+            "__enter__",
+            "__exit__",
+            "__len__",
+            "__getitem__",
+            "__iter__",
+            "scan",
+            "column",
+            "to_list",
+        ):
+            self.assertTrue(typing.get_type_hints(getattr(agentbuf.Batch, method)), method)
+        for prop in ("schema", "rows", "nbytes", "sha256", "closed"):
+            self.assertTrue(typing.get_type_hints(getattr(agentbuf.Batch, prop).fget), prop)
+
 
 class BufferTests(unittest.TestCase):
     def test_unit_change_with_consistent_header_and_digest(self):

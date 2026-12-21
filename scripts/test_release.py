@@ -22,11 +22,13 @@ class ReleaseTests(unittest.TestCase):
         pkg = folder / "src/agentbuf"
         pkg.mkdir(parents=True)
         (pkg / "__init__.py").write_bytes(b"")
+        (pkg / "py.typed").write_bytes(b"")
         (folder / "LICENSE").write_bytes(b"Apache-2.0\n")
         info = "agentbuf-1.0.dist-info/"
         wheel = folder / "agentbuf-1.0-py3-none-any.whl"
         good = {
             "agentbuf/__init__.py": b"",
+            "agentbuf/py.typed": b"",
             info + "WHEEL": b"Root-Is-Purelib: true\nTag: py3-none-any\n",
             info + "METADATA": (
                 b"Metadata-Version: 2.4\n"

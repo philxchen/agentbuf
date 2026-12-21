@@ -1,0 +1,168 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      publish_to_pypi:
+        description: "Publish built distributions to PyPI via Trusted Publishing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  agentbuf-dist:
+    name: Build & verify agentbuf (pure Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "latest"
+          enable-cache: false
+      - name: Verify version parity and build pure-Python wheel + sdist
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --no-project python -B - <<'PY'
+          import os, tomllib
+          from pathlib import Path
+          core_ver = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          nat_ver = tomllib.loads(Path("native/pyproject.toml").read_text())["project"]["version"]
+          assert core_ver == nat_ver, f"version mismatch: {core_ver} != {nat_ver}"
+          ref = os.environ.get("GITHUB_REF", "")
+          if ref.startswith("refs/tags/v"):
+              tag_ver = ref.removeprefix("refs/tags/v")
+              assert tag_ver == core_ver, f"tag v{tag_ver} != pyproject version {core_ver}"
+          print(f"Verified version parity: {core_ver}")
+          PY
+          uv run --no-project python -B scripts/check_release.py
+          uv build --sdist --out-dir dist .
+          ls -la dist/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-agentbuf
+          path: dist/agentbuf-*
+          if-no-files-found: error
+          retention-days: 14
+
+  native-sdist:
+    name: Build & verify agentbuf-native sdist
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "latest"
+          enable-cache: false
+      - name: Build sdist and test isolated source build
+        shell: bash
+        run: |
+          set -euo pipefail
+          py_exe=$(uv run --no-project --python 3.14 python -B -c "import sys; print(sys.executable)")
+          uv build --python "$py_exe" --no-build-isolation --sdist --out-dir dist-native native
+          uv build --wheel --out-dir "$RUNNER_TEMP/core-wheel" .
+          uv venv --no-project --python "$py_exe" "$RUNNER_TEMP/sdist-venv"
+          uv pip install --python "$RUNNER_TEMP/sdist-venv/bin/python" --no-index --no-deps --no-build-isolation \
+            "$RUNNER_TEMP/core-wheel"/agentbuf-*.whl dist-native/agentbuf_native-*.tar.gz
+          "$RUNNER_TEMP/sdist-venv/bin/python" -IB -c "import agentbuf; assert agentbuf.preload(required=True)"
+          ls -la dist-native/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-agentbuf-native-sdist
+          path: dist-native/agentbuf_native-*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  native-wheels:
+    name: Build agentbuf-native wheels (${{ matrix.os }})
+    needs: agentbuf-dist
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+          - os: macos-latest
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist-agentbuf
+          path: core-dist
+      - name: Build and test wheels with cibuildwheel
+        uses: pypa/cibuildwheel@v4.4.0
+        with:
+          package-dir: native
+          output-dir: wheelhouse
+        env:
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-*"
+          CIBW_SKIP: "*-musllinux_* *-manylinux_i686"
+          CIBW_ARCHS: ${{ matrix.arch }}
+          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+          CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
+          CIBW_TEST_EXTRAS: ""
+          CIBW_BEFORE_TEST: "pip install --no-index --no-deps {project}/../core-dist/agentbuf-*.whl"
+          CIBW_TEST_COMMAND: >-
+            python -B -c "import sys, unittest; sys.path.insert(0, '{project}/../tests'); import agentbuf; assert agentbuf.preload(required=True); res = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover('{project}/../tests')); sys.exit(0 if res.wasSuccessful() and not res.skipped else 1)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-agentbuf-native-wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-agentbuf:
+    name: Publish agentbuf to PyPI
+    if: github.event_name == 'release' || inputs.publish_to_pypi
+    needs: [agentbuf-dist, native-sdist, native-wheels]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist-agentbuf
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+
+  publish-agentbuf-native:
+    name: Publish agentbuf-native to PyPI
+    if: github.event_name == 'release' || inputs.publish_to_pypi
+    needs: [agentbuf-dist, native-sdist, native-wheels]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-agentbuf-native-*
+          path: dist-native
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist-native

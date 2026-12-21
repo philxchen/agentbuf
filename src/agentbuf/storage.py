@@ -1,13 +1,16 @@
 """Exclusive publication and verified reads in a trusted POSIX directory."""
 
+from __future__ import annotations
+
 import errno
 import hashlib
 import os
 import secrets
 import stat
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import ExitStack, contextmanager, suppress
 from mmap import ACCESS_READ, mmap
+from typing import Any, BinaryIO, TypeAlias
 
 from .batch import Batch
 from .codec import (
@@ -16,6 +19,8 @@ from .codec import (
     _TUPLE_OR_LIST,
     NATIVE_THRESHOLD,
     Layout,
+    RowsInput,
+    SchemaInput,
     get_native,
     loaded_native,
     pack_python_block,
@@ -29,16 +34,17 @@ from .reference import VERSION, Reference, check_read, path_components
 _DEFAULT_LIMIT = 256 << 20
 _MMAP_THRESHOLD = 1 << 20
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY
+PathInput: TypeAlias = str | bytes | os.PathLike[str] | os.PathLike[bytes]
 
 
-def _root_path(root):
-    root = os.fspath(root)
-    if not root:
+def _root_path(root: PathInput) -> str | bytes:
+    resolved = os.fspath(root)
+    if not resolved:
         raise PathError("invalid_root")
-    return root
+    return resolved
 
 
-def _open(name, flags: int, parent: int | None = None) -> int:
+def _open(name: str | bytes, flags: int, parent: int | None = None) -> int:
     try:
         return os.open(name, flags, dir_fd=parent)
     except OSError as exc:
@@ -59,7 +65,7 @@ def _open(name, flags: int, parent: int | None = None) -> int:
 
 
 @contextmanager
-def _parent(root, parts: tuple[str, ...]) -> Iterator[int]:
+def _parent(root: str | bytes, parts: tuple[str, ...]) -> Iterator[int]:
     # Follow the caller's trusted root (including macOS /tmp and /var) only.
     fd = _open(root, _DIRECTORY)
     try:
@@ -76,7 +82,14 @@ def _parent(root, parts: tuple[str, ...]) -> Iterator[int]:
         os.close(fd)
 
 
-def _stream_native_blocks(stream, digest, native, layout: Layout, it, block_rows: int) -> int:
+def _stream_native_blocks(
+    stream: BinaryIO,
+    digest: Any,
+    native: Any,
+    layout: Layout,
+    it: Iterator[Any],
+    block_rows: int,
+) -> int:
     total = 0
     while True:
         block, packed = pack_with_native(native, layout, it, block_rows)
@@ -88,7 +101,14 @@ def _stream_native_blocks(stream, digest, native, layout: Layout, it, block_rows
             return total
 
 
-def _stream_native_seq(stream, digest, native, layout: Layout, seq, block_rows: int) -> int:
+def _stream_native_seq(
+    stream: BinaryIO,
+    digest: Any,
+    native: Any,
+    layout: Layout,
+    seq: Sequence[Any],
+    block_rows: int,
+) -> int:
     total = 0
     while total < len(seq):
         step = min(block_rows, len(seq) - total)
@@ -101,7 +121,7 @@ def _stream_native_seq(stream, digest, native, layout: Layout, seq, block_rows: 
     return total
 
 
-def _write(fd: int, path: str, layout: Layout, rows) -> Reference:
+def _write(fd: int, path: str, layout: Layout, rows: RowsInput) -> Reference:
     """Take ownership of fd, including when opening the buffered stream fails."""
     if type(rows) not in _COMMON_ROWS and isinstance(rows, _BAD_ITERABLES):
         raise TypeError("rows must be an ordered iterable of records")
@@ -116,12 +136,12 @@ def _write(fd: int, path: str, layout: Layout, rows) -> Reference:
         native_block_rows = min(16384, max(1, 262144 // stride))
         is_seq = type(rows) in _TUPLE_OR_LIST
         native = loaded_native()
-        if native is None and is_seq and len(rows) > NATIVE_THRESHOLD:
+        if native is None and is_seq and len(rows) > NATIVE_THRESHOLD:  # type: ignore[arg-type]
             native = get_native()
         count = 0
         if native is not None:
             if is_seq:
-                count = _stream_native_seq(stream, digest, native, layout, rows, native_block_rows)
+                count = _stream_native_seq(stream, digest, native, layout, rows, native_block_rows)  # type: ignore[arg-type]
             else:
                 count = _stream_native_blocks(
                     stream, digest, native, layout, iter(rows), native_block_rows
@@ -157,15 +177,15 @@ def _write(fd: int, path: str, layout: Layout, rows) -> Reference:
     return Reference(VERSION, path, layout.schema, count, digest.hexdigest())
 
 
-def publish(root, path: str, schema, rows) -> Reference:
+def publish(root: PathInput, path: str, schema: SchemaInput, rows: RowsInput) -> Reference:
     """Stream rows to a new file. A successful hard link commits the batch."""
-    root = _root_path(root)
+    resolved_root = _root_path(root)
     parts = path_components(path)
     layout = Layout.build(schema)
     target = parts[-1]
-    committed = None
+    committed: Reference | None = None
     try:
-        with _parent(root, parts) as parent:
+        with _parent(resolved_root, parts) as parent:
             tmp = f".agentbuf-{secrets.token_hex(16)}"
             flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
             fd = os.open(tmp, flags, 0o600, dir_fd=parent)
@@ -199,22 +219,26 @@ def _read(fd: int, size: int, cleanup: ExitStack) -> bytes | mmap:
 
 
 def open_verified(
-    root, ref: Reference | str | bytes, *, expected_schema, max_bytes: int | None = _DEFAULT_LIMIT
+    root: PathInput,
+    ref: Reference | str | bytes,
+    *,
+    expected_schema: SchemaInput,
+    max_bytes: int | None = _DEFAULT_LIMIT,
 ) -> Batch:
     """Check the entire file before returning a batch. Keep mapped files stable until close."""
-    root = _root_path(root)
-    ref, layout, expected_nbytes = check_read(ref, expected_schema, max_bytes, file=True)
-    parts = path_components(ref.path)
+    resolved_root = _root_path(root)
+    parsed, layout, expected_nbytes = check_read(ref, expected_schema, max_bytes, file=True)
+    parts = path_components(parsed.path)  # type: ignore[arg-type]
 
     with ExitStack() as cleanup:
-        with _parent(root, parts) as parent:
+        with _parent(resolved_root, parts) as parent:
             fd = _open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, parent)
             try:
                 data = _read(fd, expected_nbytes, cleanup)
             finally:
                 os.close(fd)
-        native = loaded_native() if ref.rows <= NATIVE_THRESHOLD else get_native()
-        verify(data, layout, expected_nbytes, ref.sha256, native=native)
-        batch = Batch(data, layout, ref)
+        native = loaded_native() if parsed.rows <= NATIVE_THRESHOLD else get_native()
+        verify(data, layout, expected_nbytes, parsed.sha256, native=native)
+        batch = Batch(data, layout, parsed)
         cleanup.pop_all()  # The verified batch now owns the mapping, if any.
         return batch

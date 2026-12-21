@@ -59,6 +59,10 @@ def audit_wheel(wheel, root, version):
         raise ValueError("unexpected wheel name or tags")
     info = f"agentbuf-{version}.dist-info/"
     sources = {f"agentbuf/{p.name}": p for p in (root / "src/agentbuf").glob("*.py")}
+    typed_marker = root / "src/agentbuf/py.typed"
+    if not typed_marker.is_file():
+        raise ValueError("missing repository py.typed marker")
+    sources["agentbuf/py.typed"] = typed_marker
     license_file = root / "LICENSE"
     if not license_file.is_file():
         raise ValueError("missing repository LICENSE file")

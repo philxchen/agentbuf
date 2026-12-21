@@ -1,13 +1,17 @@
 """Canonical v1 JSON references, independent of payload storage."""
 
+from __future__ import annotations
+
 import json
 from dataclasses import dataclass
+from typing import Any, NoReturn
 
 from .codec import (
     HEADER_SIZE,
     MAX_U64,
     Layout,
     Schema,
+    SchemaInput,
     check_budget,
     compact_json,
     valid_text,
@@ -45,7 +49,7 @@ class Reference:
     rows: int
     sha256: str
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if type(self.version) is not int or self.version != VERSION:
             raise VersionError("unsupported_version")
         if self.path is not None:
@@ -60,8 +64,8 @@ class Reference:
             raise StructureError("invalid_sha256")
 
 
-def _unique_object(pairs):
-    result = {}
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
             raise StructureError("duplicate_json_key")
@@ -69,7 +73,7 @@ def _unique_object(pairs):
     return result
 
 
-def _reject_constant(_):
+def _reject_constant(_: str) -> NoReturn:
     raise StructureError("invalid_json")
 
 
@@ -84,13 +88,14 @@ def parse_ref(raw: str | bytes, *, max_ref_bytes: int = 131_072) -> Reference:
         if isinstance(raw, bytes):
             if raw.startswith(b"\xef\xbb\xbf"):
                 raise StructureError("invalid_json")
-            raw = raw.decode("utf-8")
+            text = raw.decode("utf-8")
         else:
             if raw.startswith("\ufeff"):
                 raise StructureError("invalid_json")
             if len(raw.encode("utf-8")) > max_ref_bytes:
                 raise LimitError("reference_too_large")
-        obj = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+            text = raw
+        obj = json.loads(text, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
     except (ValueError, RecursionError):
         raise StructureError("invalid_json") from None
     if not isinstance(obj, dict) or obj.keys() != _REQUIRED:
@@ -104,21 +109,26 @@ def parse_ref(raw: str | bytes, *, max_ref_bytes: int = 131_072) -> Reference:
     )
 
 
-def check_read(ref, expected_schema, max_bytes, *, file: bool) -> tuple[Reference, Layout, int]:
+def check_read(
+    ref: Reference | str | bytes,
+    expected_schema: SchemaInput,
+    max_bytes: int | None,
+    *,
+    file: bool,
+) -> tuple[Reference, Layout, int]:
     """Apply both transports' checks in the same order before any payload access."""
     if not file or max_bytes is not None:
-        check_budget(max_bytes)
+        check_budget(max_bytes)  # type: ignore[arg-type]
     layout = Layout.build(expected_schema)
-    if type(ref) is not Reference:
-        ref = parse_ref(ref)
-    if file != (ref.path is not None):
+    parsed = ref if type(ref) is Reference else parse_ref(ref)  # type: ignore[arg-type]
+    if file != (parsed.path is not None):
         raise StructureError("missing_path" if file else "unexpected_path")
-    if layout.schema != ref.schema:
+    if layout.schema != parsed.schema:
         raise StructureError("schema_mismatch")
-    expected_nbytes = HEADER_SIZE + ref.rows * layout.row.size
+    expected_nbytes = HEADER_SIZE + parsed.rows * layout.row.size
     if expected_nbytes > MAX_U64 or (max_bytes is not None and expected_nbytes > max_bytes):
         raise LimitError("batch_too_large")
-    return ref, layout, expected_nbytes
+    return parsed, layout, expected_nbytes
 
 
 def dump_ref(ref: Reference) -> bytes:

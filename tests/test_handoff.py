@@ -109,3 +109,41 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual((self.root / ref.path).stat().st_size, 17_000_040)
         summary = self.success(self.invoke("consumer.py", "--million", wire=wire))
         self.assertEqual(summary, b"1000000 rows, sum(elapsed)=249500000 ms, sum(ok)=500000\n")
+
+    def test_mcp_two_tool_handoff_and_unit_interception(self):
+        ok_run = self.invoke("mcp_tools.py", "--rows", "1000")
+        self.assertEqual(ok_run.returncode, 0, ok_run.stderr)
+        payload = json.loads(ok_run.stdout)
+        self.assertEqual(payload["rows"], 1000)
+        self.assertEqual(payload["shared_binary_B"], 40 + 17 * 1000)
+        self.assertLess(payload["context_reference_B"], 250)
+        self.assertGreater(payload["context_reduction_pct"], 99.0)
+        self.assertFalse(payload["consumer_result"]["isError"])
+        summary = json.loads(payload["consumer_result"]["content"][0]["text"])
+        self.assertEqual(summary["rows"], 1000)
+        self.assertEqual(summary["total_elapsed_ms"], 249500)
+        self.assertEqual(summary["ok_count"], 500)
+
+        bad_root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        tampered = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                EXAMPLES / "mcp_tools.py",
+                "--root",
+                bad_root,
+                "--rows",
+                "100",
+                "--tamper-unit",
+            ],
+            check=False,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(tampered.returncode, 1)
+        bad_payload = json.loads(tampered.stdout)
+        self.assertTrue(bad_payload["consumer_result"]["isError"])
+        self.assertEqual(
+            bad_payload["consumer_result"]["content"][0]["text"],
+            "verification_failed:schema_mismatch",
+        )

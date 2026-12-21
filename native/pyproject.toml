@@ -7,6 +7,7 @@ backend-path = ["."]
 name = "agentbuf-native"
 version = "0.1.0"
 description = "Optional C++23 native accelerator for AgentBuf fixed-width numeric table packing, double validation, and iterative reads."
+readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = []
@@ -33,10 +34,11 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
   "Programming Language :: Python :: 3.15",
   "Topic :: Software Development :: Libraries :: Python Modules",
+  "Typing :: Typed",
 ]
 
 [project.urls]
 Homepage = "https://github.com/philxchen/agentbuf"
 Repository = "https://github.com/philxchen/agentbuf"
-Documentation = "https://github.com/philxchen/agentbuf/tree/main/native"
+Documentation = "https://github.com/philxchen/agentbuf/blob/main/native/README.md"
 Issues = "https://github.com/philxchen/agentbuf/issues"

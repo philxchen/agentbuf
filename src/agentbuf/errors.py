@@ -1,8 +1,17 @@
 """Stable error codes for the handoff boundary."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .reference import Reference
+
 
 class AgentBufError(Exception):
-    def __init__(self, code: str):
+    code: str
+
+    def __init__(self, code: str) -> None:
         self.code = code
         super().__init__(code)
 
@@ -34,8 +43,9 @@ class ValueDomainError(AgentBufError):
 class PublishCommittedError(AgentBufError):
     """The target is already published. Post-commit cleanup failed."""
 
-    committed = True
+    committed: bool = True
+    ref: Reference
 
-    def __init__(self, ref):
+    def __init__(self, ref: Reference) -> None:
         self.ref = ref
         super().__init__("cleanup_failed")

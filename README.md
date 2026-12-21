@@ -14,7 +14,7 @@
 [![Verified: Z3 + Hypothesis + ASan](https://img.shields.io/badge/verified-Z3%20%2B%20Hypothesis%20%2B%20ASan-10B981)](verification/README.md)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-0F172A)](LICENSE)
 
-English · [简体中文](README.zh-CN.md) · [Wire Protocol (`AGBUF001`)](PROTOCOL.md) · [Benchmarks](benchmarks/README.md) · [Verification](verification/README.md) · [Examples](examples/) · [Changelog](CHANGELOG.md)
+English · [简体中文](README.zh-CN.md) · [Wire Protocol (`AGBUF001`)](PROTOCOL.md) · [Native C++23](native/README.md) · [Benchmarks](benchmarks/README.md) · [Verification](verification/README.md) · [Security](SECURITY.md) · [Examples](examples/) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -45,7 +45,15 @@ Consumer tool ◀──verifies── expected_schema + units + byte size + SHA-
 
 ## Quick start
 
-Run directly from a Git checkout with [uv](https://docs.astral.sh/uv/) (in-memory buffer serialization with `pack_rows` and `read_buffer`):
+Install from PyPI (zero runtime dependencies; add `agentbuf-native` for optional C++23 acceleration):
+
+```sh
+uv pip install agentbuf
+# Optional C++23 accelerator:
+uv pip install agentbuf agentbuf-native
+```
+
+Or run directly from a Git checkout with [uv](https://docs.astral.sh/uv/) (in-memory buffer serialization with `pack_rows` and `read_buffer`):
 
 ```sh
 PYTHONPATH=src uv --no-cache run --no-project python -B - <<'PY'
@@ -107,6 +115,15 @@ PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --r
 
 The pipes carry 192 bytes and 222 bytes; `$root` holds `batches/demo.bin` (80 B) and `runs/timing.bin` (17,000,040 B). Use a fresh directory per run. On verification failure, the consumer exits nonzero and prints only the error code or exception name to stderr. See [test_handoff.py](tests/test_handoff.py) for tampered data, shifted unit, and wrong row count cases.
 
+### MCP tool-to-tool handoff
+
+[mcp_tools.py](examples/mcp_tools.py) demonstrates two local Model Context Protocol (MCP) JSON-RPC 2.0 tools passing 100,000 to 1,000,000 telemetry rows without flooding the LLM context window (and intercepting a simulated `ms` $\rightarrow$ `us` unit shift with `--tamper-unit`):
+
+```sh
+PYTHONPATH=src uv --no-cache run --no-project python -B examples/mcp_tools.py --rows 1000000
+PYTHONPATH=src uv --no-cache run --no-project python -B examples/mcp_tools.py --rows 1000 --tamper-unit
+```
+
 ## Format comparison
 
 Measured on the 4-column integer timing workload (`Apple M4 Pro`, `macOS 27.3` arm64, `CPython 3.14.3`, 10 trials per cell, uncompressed payloads, full consumer validation under `AGBUF001` and 5-key `version: 1` references). See the [AGBUF001 cross-format report](benchmarks/reports/agbuf001-cross-format/README.md) and [Linux CI report](benchmarks/reports/agbuf001-linux-ci/README.md) for all workloads and methodology.
@@ -152,7 +169,7 @@ Trust boundary: SHA-256 detects tampering relative to a trusted reference, not s
 | `batch.scan(columns=None, *, start=None, stop=None)` | Yields tuples in schema order (`to_list(...)` materializes the selection). |
 | `preload(*, required=False)` | Eagerly loads `agentbuf-native` in long-lived workers; raises `ImportError` if missing and `required=True`. |
 
-Manage `Batch` instances with `with`. After closing, metadata (`schema`, `rows`, `nbytes`, `sha256`, `closed`) and `len(batch)` remain readable, while reading rows or advancing unfinished iterators raises `ValueError`. All protocol errors inherit from `AgentBufError` with one of the 31 closed `.code` strings documented in [PROTOCOL.md](PROTOCOL.md) (`VersionError`, `StructureError`, `PathError`, `LimitError`, `IntegrityError`, `ValueDomainError`, `PublishCommittedError`).
+Manage `Batch` instances with `with`. After closing, metadata (`schema`, `rows`, `nbytes`, `sha256`, `closed`) and `len(batch)` remain readable, while reading rows or advancing unfinished iterators raises `ValueError`. Both `agentbuf` and `agentbuf-native` ship PEP 561 `py.typed` markers for static type checkers. All protocol errors inherit from `AgentBufError` with one of the 31 closed `.code` strings documented in [PROTOCOL.md](PROTOCOL.md) (`VersionError`, `StructureError`, `PathError`, `LimitError`, `IntegrityError`, `ValueDomainError`, `PublishCommittedError`).
 
 ## Limits and non-goals
 
