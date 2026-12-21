@@ -113,6 +113,15 @@ class BatchTests(unittest.TestCase):
         for it in [*active, pending]:
             with self.assertRaises(ValueError):
                 next(it)
+        # Empty slice before close raises ValueError on close; exhausted iterator stays StopIteration.
+        with read_buffer(DATA, WIRE, expected_schema=SCHEMA) as b2:
+            done = b2.column("ms")
+            self.assertEqual(list(done), [42, 17])
+            empty_pending = b2.column("ms", start=2, stop=0)
+        with self.assertRaises(StopIteration):
+            next(done)
+        with self.assertRaises(ValueError):
+            next(empty_pending)
         for action in (
             lambda: iter(b),
             lambda: b[0],

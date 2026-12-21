@@ -1,18 +1,38 @@
-name: Linux wheel benchmark
+name: Linux benchmarks
 
 on:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Benchmark suite to run
+        type: choice
+        default: all
+        options:
+          - all
+          - wheel-residency
+          - ablation
+          - cross-format
   push:
     branches: [main]
     paths:
       - .github/workflows/benchmark.yml
       - benchmarks/release.py
+      - benchmarks/micro_ablation.py
+      - benchmarks/agent_ablation.py
+      - benchmarks/binary.py
+      - benchmarks/handoff.py
+      - benchmarks/handoff_worker.py
+      - src/agentbuf/**
+      - native/src/**
+      - native/backend.py
 
 permissions:
   contents: read
 
 jobs:
   measure:
+    name: Wheel residency (pure)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'wheel-residency' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -27,12 +47,19 @@ jobs:
         run: |
           uv --version
           uv run --no-project --python 3.14.3 python -B scripts/check_release.py
-          uv venv --python 3.14.3 "$RUNNER_TEMP/bench"
+          uv venv --no-project --python 3.14.3 "$RUNNER_TEMP/bench"
           uv pip install --python "$RUNNER_TEMP/bench/bin/python" --no-index --no-deps dist/*.whl
       - name: Run two independent series with verified page residency
         shell: bash
         run: |
-          cpu=$(awk -F ': ' '/^model name/ { print $2; exit }' /proc/cpuinfo)
+          set -euo pipefail
+          cpu=$(awk -F ': ' '/^model name/ { print $2; exit }' /proc/cpuinfo || true)
+          if [ -z "$cpu" ] && command -v lscpu >/dev/null 2>&1; then
+            cpu=$(lscpu | awk -F: '/Model name/ { gsub(/^[ \t]+/, "", $2); print $2; exit }' || true)
+          fi
+          if [ -z "$cpu" ]; then
+            cpu=$(uname -m)
+          fi
           test -n "$cpu"
           for series in first repeat; do
             "$RUNNER_TEMP/bench/bin/python" -IB benchmarks/release.py \
@@ -45,5 +72,188 @@ jobs:
         with:
           name: linux-wheel-benchmark
           path: benchmarks/results/linux/
+          if-no-files-found: error
+          retention-days: 14
+
+  ablation:
+    name: Agent & system ablation (pure + native)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'ablation' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "latest"
+          enable-cache: false
+      - name: Build pure and native wheels and capture machine info
+        shell: bash
+        run: |
+          set -euo pipefail
+          cpu=$(awk -F ': ' '/^model name/ { print $2; exit }' /proc/cpuinfo || true)
+          if [ -z "$cpu" ] && command -v lscpu >/dev/null 2>&1; then
+            cpu=$(lscpu | awk -F: '/Model name/ { gsub(/^[ \t]+/, "", $2); print $2; exit }' || true)
+          fi
+          if [ -z "$cpu" ]; then
+            cpu=$(uname -m)
+          fi
+          echo "BENCH_CPU=$cpu" >> "$GITHUB_ENV"
+
+          py_exe=$(uv run --no-project --python 3.14.3 python -B -c "import sys; print(sys.executable)")
+          echo "BENCH_PY=$py_exe" >> "$GITHUB_ENV"
+
+          uv build --wheel --out-dir "$RUNNER_TEMP/wheels" .
+          uv build --python "$py_exe" --no-build-isolation --wheel --out-dir "$RUNNER_TEMP/wheels" native
+
+          uv venv --no-project --python "$py_exe" "$RUNNER_TEMP/pure-venv"
+          uv pip install --python "$RUNNER_TEMP/pure-venv/bin/python" --no-index --no-deps "$RUNNER_TEMP/wheels"/agentbuf-0.*.whl
+
+          uv venv --no-project --python "$py_exe" "$RUNNER_TEMP/native-venv"
+          uv pip install --python "$RUNNER_TEMP/native-venv/bin/python" --no-index --no-deps "$RUNNER_TEMP/wheels"/*.whl
+
+          mkdir -p benchmarks/results/linux-ablation
+          {
+            echo "cpu=$cpu"
+            uname -a
+            "$py_exe" --version
+            if command -v clang++ >/dev/null 2>&1; then clang++ --version | head -n 1; fi
+            if command -v g++ >/dev/null 2>&1; then g++ --version | head -n 1; fi
+            if command -v lscpu >/dev/null 2>&1; then lscpu; fi
+            sha256sum "$RUNNER_TEMP/wheels"/*.whl
+          } > benchmarks/results/linux-ablation/environment.txt
+          cat benchmarks/results/linux-ablation/environment.txt
+      - name: Run offline agent ablation (pure and auto-native)
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/pure-venv/bin/python" -B benchmarks/agent_ablation.py \
+            --mode offline --rounds 5 --cpu "$BENCH_CPU" \
+            --out benchmarks/results/linux-ablation/agent-ablation-pure
+          "$RUNNER_TEMP/native-venv/bin/python" -B benchmarks/agent_ablation.py \
+            --mode offline --rounds 5 --cpu "$BENCH_CPU" \
+            --out benchmarks/results/linux-ablation/agent-ablation-native
+      - name: Run system micro-ablation (pure, auto-native, resident)
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$BENCH_PY" -B benchmarks/micro_ablation.py \
+            --rounds 5 --concurrency-rounds 3 --cpu "$BENCH_CPU" \
+            --out benchmarks/results/linux-ablation/micro-ablation
+      - name: Verify ablation artifacts and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$BENCH_PY" -B - <<'EOF'
+          import json
+          from pathlib import Path
+
+          root = Path("benchmarks/results/linux-ablation")
+          for variant, expect_native in (("agent-ablation-pure", False), ("agent-ablation-native", True)):
+              data = json.loads((root / variant / "offline_summary.json").read_text())
+              assert data["meta"]["native_available"] is expect_native, (variant, data["meta"])
+              assert data["anomaly_interception"]["summary"]["all_24_cases_agentbuf"]["intercepted"] == 24
+          micro = json.loads((root / "micro-ablation" / "summary.json").read_text())
+          assert micro["meta"]["modes"] == ["pure", "auto", "resident"], micro["meta"]
+          assert len(micro["stages"]) == 21, len(micro["stages"])
+          print("Verified Linux ablation JSON payloads:", micro["meta"])
+          EOF
+          cd benchmarks/results/linux-ablation
+          (find . -maxdepth 3 -type f ! -name SHA256SUMS -exec sha256sum {} + | LC_ALL=C sort -k2) > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-ablation-benchmark
+          path: benchmarks/results/linux-ablation/
+          if-no-files-found: error
+          retention-days: 14
+
+  cross-format:
+    name: Cross-format binary & handoff (pure + native)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'cross-format' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "latest"
+          enable-cache: false
+      - name: Prepare isolated pure and auto-native environments
+        shell: bash
+        run: |
+          set -euo pipefail
+          cpu=$(awk -F ': ' '/^model name/ { print $2; exit }' /proc/cpuinfo || true)
+          if [ -z "$cpu" ] && command -v lscpu >/dev/null 2>&1; then
+            cpu=$(lscpu | awk -F: '/Model name/ { gsub(/^[ \t]+/, "", $2); print $2; exit }' || true)
+          fi
+          if [ -z "$cpu" ]; then
+            cpu=$(uname -m)
+          fi
+          echo "BENCH_CPU=$cpu" >> "$GITHUB_ENV"
+
+          py_exe=$(uv run --no-project --python 3.14.3 python -B -c "import sys; print(sys.executable)")
+          uv build --wheel --out-dir "$RUNNER_TEMP/wheels" .
+          uv build --python "$py_exe" --no-build-isolation --wheel --out-dir "$RUNNER_TEMP/wheels" native
+
+          for variant in pure native; do
+            vdir="$RUNNER_TEMP/cf-$variant"
+            uv venv --no-project --python "$py_exe" "$vdir"
+            uv pip install --python "$vdir/bin/python" \
+              msgpack==1.2.4 pyarrow==26.0.1 numpy==2.5.5 protobuf==7.37.1
+            if [ "$variant" = "pure" ]; then
+              uv pip install --python "$vdir/bin/python" --no-index --no-deps "$RUNNER_TEMP/wheels"/agentbuf-0.*.whl
+            else
+              uv pip install --python "$vdir/bin/python" --no-index --no-deps "$RUNNER_TEMP/wheels"/*.whl
+            fi
+          done
+
+          "$RUNNER_TEMP/cf-pure/bin/python" -IB -c "import agentbuf; assert not agentbuf.preload()"
+          "$RUNNER_TEMP/cf-native/bin/python" -IB -c "import agentbuf; assert agentbuf.preload(required=True)"
+
+          mkdir -p benchmarks/results/linux-cross-format
+          {
+            echo "cpu=$cpu"
+            uname -a
+            "$py_exe" --version
+            if command -v clang++ >/dev/null 2>&1; then clang++ --version | head -n 1; fi
+            if command -v g++ >/dev/null 2>&1; then g++ --version | head -n 1; fi
+            if command -v lscpu >/dev/null 2>&1; then lscpu; fi
+            sha256sum "$RUNNER_TEMP/wheels"/*.whl
+          } > benchmarks/results/linux-cross-format/environment.txt
+      - name: Run binary and handoff cross-format series (first + repeat)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for variant in pure native; do
+            py="$RUNNER_TEMP/cf-$variant/bin/python"
+            for series in first repeat; do
+              "$py" -B benchmarks/binary.py --repeats 5 \
+                --out "benchmarks/results/linux-cross-format/binary-$variant/$series"
+              "$py" -B benchmarks/handoff.py --cpu "$BENCH_CPU" \
+                --out "benchmarks/results/linux-cross-format/handoff-$variant/$series"
+            done
+          done
+      - name: Audit binary and handoff artifacts and compute SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          pure_py="$RUNNER_TEMP/cf-pure/bin/python"
+          for variant in pure native; do
+            for series in first repeat; do
+              "$pure_py" -B -c "import sys; sys.path.insert(0, 'benchmarks'); from pathlib import Path; import compare; compare.audit(Path('benchmarks/results/linux-cross-format/binary-$variant/$series'))"
+              "$pure_py" -B benchmarks/audit_handoff.py "benchmarks/results/linux-cross-format/handoff-$variant/$series"
+            done
+          done
+          cd benchmarks/results/linux-cross-format
+          (find . -maxdepth 3 -type f ! -name SHA256SUMS -exec sha256sum {} + | LC_ALL=C sort -k2) > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-cross-format-benchmark
+          path: benchmarks/results/linux-cross-format/
           if-no-files-found: error
           retention-days: 14

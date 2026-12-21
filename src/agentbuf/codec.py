@@ -28,6 +28,7 @@ _BAD_ITERABLES = (str, bytes, bytearray, memoryview, Mapping, AbstractSet)
 _COMMON_ROWS = (list, tuple, GeneratorType)
 _TUPLE_OR_LIST = (tuple, list)
 _SENTINEL = object()
+_ISFINITE = math.isfinite
 _native_state: object | bool | None = None
 Schema = tuple[tuple[str, str, str], ...]
 
@@ -78,6 +79,45 @@ def get_native():
     return _native_state if _native_state else None
 
 
+def validate_schema(schema) -> tuple[Schema, bytes, str, int, bool]:
+    """Validate schema rules and return (schema, canonical_json, codes, stride, has_double)."""
+    if type(schema) not in _TUPLE_OR_LIST or not schema:
+        raise StructureError("invalid_schema")
+    if len(schema) > 256:
+        raise LimitError("too_many_columns")
+    names = set()
+    fields = []
+    codes_parts = []
+    has_double = False
+    stride = 0
+    total_len = 0
+    for field in schema:
+        if type(field) not in _TUPLE_OR_LIST or len(field) != 3:
+            raise StructureError("invalid_field")
+        name, code, unit = field
+        if not valid_text(name) or not name.isidentifier() or name in names:
+            raise StructureError("invalid_field_name")
+        if type(code) is not str or code not in _WIDTHS:
+            raise StructureError("invalid_type_code")
+        if code == "d":
+            has_double = True
+        if not valid_text(unit) or not unit.strip():
+            raise StructureError("invalid_unit")
+        names.add(name)
+        codes_parts.append(code)
+        stride += _WIDTHS[code]
+        fields.append((name, code, unit))
+        total_len += len(name) + len(unit)
+    # Bound allocation before UTF-8 JSON encoding for oversized units.
+    if total_len > _MAX_SCHEMA_BYTES:
+        raise LimitError("schema_too_large")
+    fields_t = tuple(fields)
+    body = compact_json(fields_t)
+    if len(body) > _MAX_SCHEMA_BYTES:
+        raise LimitError("schema_too_large")
+    return fields_t, body, "".join(codes_parts), stride, has_double
+
+
 @dataclass(frozen=True, slots=True)
 class Layout:
     schema: Schema
@@ -85,47 +125,19 @@ class Layout:
     row: Struct
     bounds: tuple[tuple[int, int | None, int | None], ...]
     codes_bytes: bytes
-
-    @property
-    def offsets(self) -> tuple[int, ...]:
-        return tuple(accumulate((_WIDTHS[code] for _, code, _ in self.schema), initial=0))
+    offsets: tuple[int, ...]
+    double_offsets: bytes
 
     @classmethod
     def build(cls, schema) -> "Layout":
-        if type(schema) not in _TUPLE_OR_LIST or not schema:
-            raise StructureError("invalid_schema")
-        if len(schema) > 256:
-            raise LimitError("too_many_columns")
-        names = set()
-        fields = []
-        codes_parts = []
-        has_double = False
-        total_len = 0
-        for field in schema:
-            if type(field) not in _TUPLE_OR_LIST or len(field) != 3:
-                raise StructureError("invalid_field")
-            name, code, unit = field
-            if not valid_text(name) or not name.isidentifier() or name in names:
-                raise StructureError("invalid_field_name")
-            if type(code) is not str or code not in _WIDTHS:
-                raise StructureError("invalid_type_code")
-            if code == "d":
-                has_double = True
-            if not valid_text(unit) or not unit.strip():
-                raise StructureError("invalid_unit")
-            names.add(name)
-            codes_parts.append(code)
-            fields.append((name, code, unit))
-            total_len += len(name) + len(unit)
-        # Bound allocation before UTF-8 JSON encoding for oversized units.
-        if total_len > _MAX_SCHEMA_BYTES:
-            raise LimitError("schema_too_large")
-        fields_t = tuple(fields)
-        body = compact_json(fields_t)
-        if len(body) > _MAX_SCHEMA_BYTES:
-            raise LimitError("schema_too_large")
+        fields_t, body, codes, _, has_double = validate_schema(schema)
         header = MAGIC + hashlib.sha256(body).digest()
-        codes = "".join(codes_parts)
+        offsets = tuple(accumulate((_WIDTHS[code] for code in codes), initial=0))
+        double_offsets = (
+            b"".join(offsets[i].to_bytes(2, "little") for i, code in enumerate(codes) if code == "d")
+            if has_double
+            else b""
+        )
         bounds = (
             tuple(
                 (i, None, None)
@@ -136,7 +148,15 @@ class Layout:
             if has_double
             else ()
         )
-        return cls(fields_t, header, Struct("<" + codes), bounds, codes.encode("ascii"))
+        return cls(
+            fields_t,
+            header,
+            Struct("<" + codes),
+            bounds,
+            codes.encode("ascii"),
+            offsets,
+            double_offsets,
+        )
 
     def projection(self, indices: list[int]) -> Struct:
         """Use padding for skipped fields, retaining a full row stride."""
@@ -263,16 +283,12 @@ def pack_python_tail(layout: Layout, it, limit: int, prefix: bytes) -> tuple[byt
     return b"".join(chunks), total
 
 
-def pack_with_native(
-    native, layout: Layout, it, limit: int, prefix: bytes = b""
+def _finish_native_fallback(
+    native, layout: Layout, it, remaining: int, data: bytes, packed: int, fallback
 ) -> tuple[bytes, int]:
-    res = native.pack_batch(layout.codes_bytes, layout.row.size, it, limit, prefix)
-    if len(res) == 2:
-        return res
-    data, packed, fallback = res
     chunks = [data, pack_record(layout, fallback, native)]
     added = 1
-    remaining = limit - packed - 1
+    remaining -= 1
     chunk_rows = max(4096, 65536 // layout.row.size)
     while remaining > 0:
         step = min(chunk_rows, remaining)
@@ -287,14 +303,50 @@ def pack_with_native(
     return b"".join(chunks), packed + added
 
 
-def verify(data: bytes | mmap, layout: Layout, expected_nbytes: int, sha256: str) -> None:
+def pack_with_native(
+    native, layout: Layout, it, limit: int, prefix: bytes = b""
+) -> tuple[bytes, int]:
+    res = native.pack_batch(layout.codes_bytes, layout.row.size, it, limit, prefix)
+    if len(res) == 2:
+        return res
+    data, packed, fallback = res
+    return _finish_native_fallback(native, layout, it, limit - packed, data, packed, fallback)
+
+
+def pack_seq_with_native(
+    native, layout: Layout, seq, start_idx: int, limit: int, prefix: bytes = b""
+) -> tuple[bytes, int]:
+    pack_seq = getattr(native, "pack_seq", None)
+    if pack_seq is None:
+        return pack_with_native(native, layout, islice(seq, start_idx, None), limit, prefix)
+    res = pack_seq(layout.codes_bytes, layout.row.size, seq, start_idx, limit, prefix)
+    if len(res) == 2:
+        return res
+    data, packed, fallback = res
+    return _finish_native_fallback(
+        native, layout, islice(seq, start_idx + packed + 1, None), limit - packed, data, packed, fallback
+    )
+
+
+def verify(
+    data: bytes | mmap, layout: Layout, expected_nbytes: int, sha256: str, *, native=None
+) -> None:
     if len(data) != expected_nbytes:
         raise StructureError("size_mismatch")
     if data[:HEADER_SIZE] != layout.header:
         raise StructureError("header_mismatch")
     digest = hashlib.sha256(layout.header)
-    doubles = [i for i, (_, code, _) in enumerate(layout.schema) if code == "d"]
-    floats = layout.projection(doubles) if doubles else None
+    double_offsets = layout.double_offsets
+    double_fn = (
+        getattr(native, "all_finite_doubles", None)
+        if (double_offsets and native is not None and math.isfinite is _ISFINITE)
+        else None
+    )
+    floats = (
+        layout.projection([i for i, (_, code, _) in enumerate(layout.schema) if code == "d"])
+        if (double_offsets and double_fn is None)
+        else None
+    )
     stride = layout.row.size
     chunk_size = (1 << 20) // stride * stride
     finite = True
@@ -302,9 +354,14 @@ def verify(data: bytes | mmap, layout: Layout, expected_nbytes: int, sha256: str
         for offset in range(HEADER_SIZE, expected_nbytes, chunk_size):
             with view[offset : offset + chunk_size] as chunk:
                 digest.update(chunk)
-                if floats and finite:
-                    # A Python generator traceback can pin iter_unpack's buffer on interruption.
-                    finite = all(map(math.isfinite, chain.from_iterable(floats.iter_unpack(chunk))))
+                if double_offsets and finite:
+                    if double_fn is not None:
+                        finite = double_fn(chunk, stride, double_offsets)
+                    else:
+                        # A Python generator traceback can pin iter_unpack's buffer on interruption.
+                        finite = all(
+                            map(math.isfinite, chain.from_iterable(floats.iter_unpack(chunk)))
+                        )
     if digest.hexdigest() != sha256:
         raise IntegrityError("digest_mismatch")
     if not finite:

@@ -19,6 +19,7 @@ from .codec import (
     get_native,
     loaded_native,
     pack_python_block,
+    pack_seq_with_native,
     pack_with_native,
     verify,
 )
@@ -87,6 +88,19 @@ def _stream_native_blocks(stream, digest, native, layout: Layout, it, block_rows
             return total
 
 
+def _stream_native_seq(stream, digest, native, layout: Layout, seq, block_rows: int) -> int:
+    total = 0
+    while total < len(seq):
+        step = min(block_rows, len(seq) - total)
+        block, packed = pack_seq_with_native(native, layout, seq, total, step)
+        if not packed:
+            break
+        stream.write(block)
+        digest.update(block)
+        total += packed
+    return total
+
+
 def _write(fd: int, path: str, layout: Layout, rows) -> Reference:
     """Take ownership of fd, including when opening the buffered stream fails."""
     if type(rows) not in _COMMON_ROWS and isinstance(rows, _BAD_ITERABLES):
@@ -99,15 +113,21 @@ def _write(fd: int, path: str, layout: Layout, rows) -> Reference:
         stream.write(layout.header)
         stride = layout.row.size
         py_block_rows = min(1024, 65536 // stride)
-        native_block_rows = min(4096, max(1, 65536 // stride))
-        it = iter(rows)
+        native_block_rows = min(16384, max(1, 262144 // stride))
+        is_seq = type(rows) in _TUPLE_OR_LIST
         native = loaded_native()
-        if native is None and type(rows) in _TUPLE_OR_LIST and len(rows) > NATIVE_THRESHOLD:
+        if native is None and is_seq and len(rows) > NATIVE_THRESHOLD:
             native = get_native()
         count = 0
         if native is not None:
-            count = _stream_native_blocks(stream, digest, native, layout, it, native_block_rows)
+            if is_seq:
+                count = _stream_native_seq(stream, digest, native, layout, rows, native_block_rows)
+            else:
+                count = _stream_native_blocks(
+                    stream, digest, native, layout, iter(rows), native_block_rows
+                )
         else:
+            it = iter(rows)
             tried_native = False
             while True:
                 block, packed = pack_python_block(layout, it, py_block_rows)
@@ -193,7 +213,8 @@ def open_verified(
                 data = _read(fd, expected_nbytes, cleanup)
             finally:
                 os.close(fd)
-        verify(data, layout, expected_nbytes, ref.sha256)
+        native = loaded_native() if ref.rows <= NATIVE_THRESHOLD else get_native()
+        verify(data, layout, expected_nbytes, ref.sha256, native=native)
         batch = Batch(data, layout, ref)
         cleanup.pop_all()  # The verified batch now owns the mapping, if any.
         return batch

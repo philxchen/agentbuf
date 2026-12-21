@@ -3,7 +3,16 @@
 import json
 from dataclasses import dataclass
 
-from .codec import HEADER_SIZE, MAX_U64, Layout, Schema, check_budget, compact_json, valid_text
+from .codec import (
+    HEADER_SIZE,
+    MAX_U64,
+    Layout,
+    Schema,
+    check_budget,
+    compact_json,
+    valid_text,
+    validate_schema,
+)
 from .errors import LimitError, PathError, StructureError, VersionError
 
 VERSION = 1
@@ -41,11 +50,11 @@ class Reference:
             raise VersionError("unsupported_version")
         if self.path is not None:
             path_components(self.path)
-        layout = Layout.build(self.schema)
-        object.__setattr__(self, "schema", layout.schema)
+        fields_t, _, _, stride, _ = validate_schema(self.schema)
+        object.__setattr__(self, "schema", fields_t)
         if type(self.rows) is not int or not (0 <= self.rows <= MAX_U64):
             raise StructureError("invalid_rows")
-        if HEADER_SIZE + self.rows * layout.row.size > MAX_U64:
+        if HEADER_SIZE + self.rows * stride > MAX_U64:
             raise LimitError("batch_too_large")
         if type(self.sha256) is not str or len(self.sha256) != 64 or self.sha256.strip(_HEX):
             raise StructureError("invalid_sha256")

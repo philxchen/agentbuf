@@ -287,6 +287,48 @@ with agentbuf.read_buffer(data, ref, expected_schema=schema) as b:
                 (info_dir / "licenses/LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes()
             )
 
+    def test_pack_seq_finite_doubles_and_native_iterators(self):
+        self.assertTrue(preload(required=True))
+        schema = (("a", "b", "u"), ("b", "i", "ms"), ("c", "d", "r"), ("d", "q", "n"))
+        rows = [(i % 100 - 50, i, (-0.0, 5e-324, 0.5, 2**100)[i % 4], i - 5000) for i in range(9000)]
+        # Fallback inside sequence
+        mixed_rows = [*rows[:5], iter((1, 2, 0.25, 9)), *rows[6:]]
+        data_seq, ref_seq = pack_rows(schema, mixed_rows)
+        with read_buffer(data_seq, ref_seq, expected_schema=schema) as b:
+            self.assertEqual(len(b), 9000)
+            self.assertEqual(sum(b.column("b")), sum(r[1] for r in rows[:5]) + 2 + sum(r[1] for r in rows[6:]))
+            self.assertEqual(list(b.scan(["a", "c"], start=4, stop=7)), [( -46, -0.0), (1, 0.25), (-44, 0.5)])
+            # Empty slice and post-exhaustion vs pre-exhaustion close behavior
+            empty_col = b.column("b", start=10, stop=2)
+            self.assertEqual(list(empty_col), [])
+            done_scan = b.scan(["b"], start=0, stop=2)
+            self.assertEqual(list(done_scan), [(0,), (1,)])
+            pending_col = b.column("b", start=5, stop=5)
+            mid_col = b.column("b")
+            mid_scan = b.scan(["a", "d"])
+            self.assertEqual(next(mid_col), 0)
+            self.assertEqual(next(mid_scan), (-50, -5000))
+        with self.assertRaises(StopIteration):
+            next(done_scan)
+        for it in (pending_col, mid_col, mid_scan):
+            with self.assertRaises(ValueError):
+                next(it)
+
+        # Direct all_finite_doubles edges (multiple d columns and nonfinite NaN/Inf)
+        d_schema = (("x", "d", "u"), ("y", "b", "u"), ("z", "d", "u"))
+        good, good_ref = pack_rows(d_schema, [(-0.0, 1, 5e-324)] * 50)
+        self.assertTrue(_native.all_finite_doubles(good[40:], 17, b"\x00\x00\x09\x00"))
+        for bad_bits in (0x7FF0000000000000, 0x7FF8000000000001, 0xFFF0000000000000):
+            bad_payload = bytearray(good)
+            bad_payload[-8:] = bad_bits.to_bytes(8, "little")
+            self.assertFalse(_native.all_finite_doubles(bytes(bad_payload)[40:], 17, b"\x00\x00\x09\x00"))
+            bad_ref = good_ref.__class__(
+                1, None, d_schema, 50, hashlib.sha256(bad_payload).hexdigest()
+            )
+            with self.assertRaises(ValueDomainError) as exc:
+                read_buffer(bytes(bad_payload), bad_ref, expected_schema=d_schema)
+            self.assertEqual(exc.exception.code, "nonfinite_double")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
