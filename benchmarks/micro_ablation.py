@@ -33,6 +33,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HERE = Path(__file__).resolve()
+if str(HERE.parent) not in sys.path:
+    sys.path.insert(0, str(HERE.parent))
+
+import audit_jitter
 
 BASE_SCHEMA = (
     ("utc", "q", "unix_s"),
@@ -89,38 +93,6 @@ def _mincore_residency(path: Path) -> tuple[int, int]:
         ):
             raise OSError(ctypes.get_errno(), "mincore")
         return sum(flag & 1 for flag in flags), count
-
-
-def _detect_cpu() -> str:
-    """Best-effort CPU model detection across Linux and macOS."""
-    if sys.platform == "linux":
-        cpuinfo = Path("/proc/cpuinfo")
-        if cpuinfo.is_file():
-            for line in cpuinfo.read_text(errors="replace").splitlines():
-                if line.startswith("model name") and ":" in line:
-                    model = line.split(":", 1)[1].strip()
-                    if model:
-                        return model
-        lscpu = shutil.which("lscpu")
-        if lscpu:
-            out = subprocess.run([lscpu], capture_output=True, text=True, check=False).stdout
-            for line in out.splitlines():
-                if line.startswith("Model name:") and ":" in line:
-                    model = line.split(":", 1)[1].strip()
-                    if model:
-                        return model
-    elif sys.platform == "darwin":
-        sysctl = shutil.which("sysctl")
-        if sysctl:
-            out = subprocess.run(
-                [sysctl, "-n", "machdep.cpu.brand_string"],
-                capture_output=True,
-                text=True,
-                check=False,
-            ).stdout.strip()
-            if out:
-                return out
-    return platform.processor() or platform.machine()
 
 
 def _detect_compiler() -> str | None:
@@ -190,8 +162,14 @@ def _setup_venvs(tmp: Path, *, include_native: bool) -> dict[str, str]:
     return venvs
 
 
-def _worker_stages(mode: str, kind: str, n: int, depth: int) -> dict:
+def _worker_stages(mode: str, kind: str, n: int, depth: int, *, pin_cpu: int | None = None) -> dict:
     """Measure fine-grained producer, verification, disk I/O, and query stages."""
+    audit_jitter.apply_cpu_pin(pin_cpu)
+    with audit_jitter.pause_gc():
+        return _worker_stages_inner(mode, kind, n, depth)
+
+
+def _worker_stages_inner(mode: str, kind: str, n: int, depth: int) -> dict:
     import agentbuf
     from contextlib import ExitStack
     from itertools import chain
@@ -214,7 +192,6 @@ def _worker_stages(mode: str, kind: str, n: int, depth: int) -> dict:
         sum(b.column("elapsed"))
     del warm_data, warm_ref
 
-    gc.collect()
     now = time.perf_counter_ns
 
     # 1. Schema & Reference building overhead
@@ -740,7 +717,15 @@ def _stop_resident_pool(procs: list[subprocess.Popen]) -> None:
             proc.kill()
 
 
-def measure_stages(venvs: dict[str, str], modes: list[str], rounds: int, seed: int) -> list[dict]:
+def measure_stages(
+    venvs: dict[str, str],
+    modes: list[str],
+    rounds: int,
+    seed: int,
+    *,
+    warmup_rounds: int = 1,
+    pin_cpu: int | None = None,
+) -> list[dict]:
     cases = [
         ("small", 100, 2),
         ("small", 10_000, 2),
@@ -751,13 +736,24 @@ def measure_stages(venvs: dict[str, str], modes: list[str], rounds: int, seed: i
         ("small", 10_000, 5),
     ]
     rng = random.Random(seed)
+    pin_args = ["--pin-cpu", str(pin_cpu)] if pin_cpu is not None else []
+    for w in range(warmup_rounds):
+        warm_jobs = [(m, kind, n, d) for m in modes for kind, n, d in cases]
+        rng.shuffle(warm_jobs)
+        for m, kind, n, d in warm_jobs:
+            subprocess.run(
+                [venvs[m], "-B", str(HERE), *pin_args, "--worker-stages", m, kind, str(n), str(d)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
+        print(f"[stages] completed warmup {w + 1}/{warmup_rounds}", flush=True)
     samples = []
     for r in range(1, rounds + 1):
         jobs = [(m, kind, n, d) for m in modes for kind, n, d in cases]
         rng.shuffle(jobs)
         for m, kind, n, d in jobs:
             out = subprocess.check_output(
-                [venvs[m], "-B", str(HERE), "--worker-stages", m, kind, str(n), str(d)],
+                [venvs[m], "-B", str(HERE), *pin_args, "--worker-stages", m, kind, str(n), str(d)],
                 text=True,
             )
             samples.append({"round": r, **json.loads(out)})
@@ -765,12 +761,34 @@ def measure_stages(venvs: dict[str, str], modes: list[str], rounds: int, seed: i
     return samples
 
 
-def measure_ipc(venvs: dict[str, str], modes: list[str], rounds: int, seed: int) -> dict:
+def measure_ipc(
+    venvs: dict[str, str],
+    modes: list[str],
+    rounds: int,
+    seed: int,
+    *,
+    warmup_rounds: int = 1,
+) -> dict:
     sizes = (100, 10_000, 100_000, 1_000_000)
     rng = random.Random(seed + 10)
     cold_samples = []
     resident_samples = []
     startup_samples = []
+
+    if warmup_rounds > 0:
+        for _ in range(warmup_rounds):
+            for m in modes:
+                subprocess.run([venvs[m], "-B", "-c", "pass"], check=True)
+                preload_stmt = (
+                    "import agentbuf; agentbuf.preload(required=True)"
+                    if m == "resident"
+                    else "import agentbuf"
+                )
+                subprocess.run([venvs[m], "-B", "-c", preload_stmt], check=True)
+                with tempfile.TemporaryDirectory() as td:
+                    (Path(td) / "runs").mkdir()
+                    _run_cold_pair(venvs[m], m, td, "runs/warm.bin", 10_000, "file")
+        print(f"[ipc] completed {warmup_rounds} warmup pass(es)", flush=True)
 
     for r in range(1, rounds + 1):
         for m in modes:
@@ -862,7 +880,13 @@ def measure_ipc(venvs: dict[str, str], modes: list[str], rounds: int, seed: int)
     return {"startup": startup_samples, "cold_ipc": cold_samples, "resident_ipc": resident_samples}
 
 
-def measure_concurrency(venvs: dict[str, str], modes: list[str], rounds: int) -> dict:
+def measure_concurrency(
+    venvs: dict[str, str],
+    modes: list[str],
+    rounds: int,
+    *,
+    warmup_rounds: int = 1,
+) -> dict:
     """Measure 1-to-K broadcast fan-out and K concurrent producer-consumer pipelines."""
     ks = (1, 4, 8, 16)
     fanout_samples = []
@@ -890,12 +914,35 @@ def measure_concurrency(venvs: dict[str, str], modes: list[str], rounds: int) ->
             wire_str = pub_out.decode("utf-8")
             pool = _spawn_resident_pool(venvs[m], m, "consumer", max(ks))
             try:
-                # Warm resident pool
+                # Warm resident pool plus optional cold-process & thread warmup
                 for p in pool:
                     p.stdin.write(json.dumps({"root": td, "wire": wire_str, "rows": 1_000_000}) + "\n")
                     p.stdin.flush()
                 for p in pool:
                     json.loads(p.stdout.readline())
+                if warmup_rounds > 0:
+                    subprocess.run(
+                        [
+                            venvs[m],
+                            "-B",
+                            str(HERE),
+                            "--worker-cold-ipc",
+                            m,
+                            "consumer",
+                            td,
+                            "runs/fanout.bin",
+                            "1000000",
+                            "file",
+                        ],
+                        input=pub_out,
+                        stdout=subprocess.DEVNULL,
+                        check=True,
+                    )
+                    subprocess.run(
+                        [venvs[m], "-B", str(HERE), "--worker-thread-fanout", m, td, wire_str, "1000000", "1"],
+                        stdout=subprocess.DEVNULL,
+                        check=True,
+                    )
 
                 for r in range(1, rounds + 1):
                     for k in ks:
@@ -1158,6 +1205,22 @@ def _summarize(results: dict) -> dict:
         }
         for k in ns_keys:
             rec[k.removesuffix("_ns") + "_ms"] = round(statistics.median(g[k] for g in grp) / 1e6, 4)
+        key_stage_ns = (
+            "pack_rows_total_ns",
+            "read_buffer_total_ns",
+            "publish_total_ns",
+            "open_verified_warm_ns",
+            "open_verified_cold_ns",
+        )
+        iqr_pct: dict[str, float] = {}
+        p90_ms: dict[str, float] = {}
+        for k in key_stage_ns:
+            st = audit_jitter.distribution_stats([g[k] for g in grp], scale=1e-6, digits=4)
+            ms_name = k.removesuffix("_ns") + "_ms"
+            iqr_pct[ms_name] = float(st["iqr_pct"])
+            p90_ms[ms_name] = float(st["p90"])
+        rec["iqr_pct"] = iqr_pct
+        rec["p90_ms"] = p90_ms
         pub_total = rec["publish_total_ms"]
         if pub_total > 0:
             rec["publish_encode_pct"] = round(100.0 * rec["encode_only_ms"] / pub_total, 1)
@@ -1191,6 +1254,9 @@ def _summarize(results: dict) -> dict:
             "sum_ms",
         ):
             rec[col] = round(statistics.median(g[col] for g in grp), 3)
+        wall_st = audit_jitter.distribution_stats([g["wall_ms"] for g in grp], digits=3)
+        rec["wall_iqr_pct"] = wall_st["iqr_pct"]
+        rec["wall_p90_ms"] = wall_st["p90"]
         rec["startup_plus_pipe_share_pct"] = round(
             100.0 * max(0.0, rec["wall_ms"] - rec["produce_ms"] - rec["verify_ms"] - rec["sum_ms"]) / rec["wall_ms"],
             1,
@@ -1211,6 +1277,9 @@ def _summarize(results: dict) -> dict:
             "ipc_orchestration_ms",
         ):
             rec[col] = round(statistics.median(g[col] for g in grp), 3)
+        wall_st = audit_jitter.distribution_stats([g["wall_ms"] for g in grp], digits=3)
+        rec["wall_iqr_pct"] = wall_st["iqr_pct"]
+        rec["wall_p90_ms"] = wall_st["p90"]
         res_ipc_med.append(rec)
 
     fanout_med = []
@@ -1218,13 +1287,16 @@ def _summarize(results: dict) -> dict:
     for s in results["concurrency"]["fanout"]:
         fanout_groups.setdefault((s["mode"], s["executor"], s["k"]), []).append(s)
     for key, grp in sorted(fanout_groups.items()):
-        wall = statistics.median(g["wall_ms"] for g in grp)
+        wall_st = audit_jitter.distribution_stats([g["wall_ms"] for g in grp], digits=2)
+        wall = float(wall_st["median"])
         fanout_med.append(
             {
                 "mode": key[0],
                 "executor": key[1],
                 "k": key[2],
-                "wall_ms": round(wall, 2),
+                "wall_ms": wall,
+                "wall_iqr_pct": wall_st["iqr_pct"],
+                "wall_p90_ms": wall_st["p90"],
                 "total_rows_per_s": round(key[2] * 1_000_000 / (wall / 1000.0)),
             }
         )
@@ -1234,7 +1306,8 @@ def _summarize(results: dict) -> dict:
     for s in results["concurrency"]["pipelines"]:
         pipe_groups.setdefault((s["mode"], s["executor"], s["transport"], s["rows"], s["k"]), []).append(s)
     for key, grp in sorted(pipe_groups.items()):
-        wall = statistics.median(g["wall_ms"] for g in grp)
+        wall_st = audit_jitter.distribution_stats([g["wall_ms"] for g in grp], digits=2)
+        wall = float(wall_st["median"])
         pipe_conc_med.append(
             {
                 "mode": key[0],
@@ -1242,7 +1315,9 @@ def _summarize(results: dict) -> dict:
                 "transport": key[2],
                 "rows": key[3],
                 "k": key[4],
-                "wall_ms": round(wall, 2),
+                "wall_ms": wall,
+                "wall_iqr_pct": wall_st["iqr_pct"],
+                "wall_p90_ms": wall_st["p90"],
                 "pipelines_per_s": round(key[4] / (wall / 1000.0), 1),
             }
         )
@@ -1261,8 +1336,10 @@ def _summarize(results: dict) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument("--warmup-rounds", type=int, default=1)
     parser.add_argument("--concurrency-rounds", type=int, default=3)
     parser.add_argument("--seed", type=int, default=2026)
+    parser.add_argument("--pin-cpu", type=int, default=None)
     parser.add_argument("--skip-native", action="store_true")
     parser.add_argument("--cpu", default="")
     parser.add_argument("--out", type=Path, default=ROOT / "benchmarks/results/micro-ablation")
@@ -1275,7 +1352,7 @@ def main() -> int:
 
     if args.worker_stages:
         m, kind, n_s, d_s = args.worker_stages
-        print(json.dumps(_worker_stages(m, kind, int(n_s), int(d_s))))
+        print(json.dumps(_worker_stages(m, kind, int(n_s), int(d_s), pin_cpu=args.pin_cpu)))
         return 0
     if args.worker_resident:
         _worker_resident_server(*args.worker_resident)
@@ -1300,25 +1377,51 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="agentbuf-micro-") as td:
         venvs = _setup_venvs(Path(td), include_native=not args.skip_native)
         modes = [m for m in MODES if m in venvs]
+        s0 = audit_jitter.sample_proc_stat()
+        stages = measure_stages(
+            venvs,
+            modes,
+            args.rounds,
+            args.seed,
+            warmup_rounds=args.warmup_rounds,
+            pin_cpu=args.pin_cpu,
+        )
+        s1 = audit_jitter.sample_proc_stat()
+        ipc = measure_ipc(venvs, modes, args.rounds, args.seed, warmup_rounds=args.warmup_rounds)
+        s2 = audit_jitter.sample_proc_stat()
+        concurrency = measure_concurrency(
+            venvs,
+            modes,
+            args.concurrency_rounds,
+            warmup_rounds=args.warmup_rounds,
+        )
+        s3 = audit_jitter.sample_proc_stat()
         results = {
             "meta": {
                 "timestamp_utc": datetime.now(UTC).isoformat(),
-                "cpu": args.cpu or _detect_cpu(),
+                "cpu": args.cpu or audit_jitter.detect_cpu(),
                 "platform": platform.platform(),
                 "machine": platform.machine(),
                 "python": platform.python_implementation() + " " + platform.python_version(),
                 "native_compiler": None if args.skip_native else _detect_compiler(),
                 "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                 "rounds": args.rounds,
+                "warmup_rounds": args.warmup_rounds,
                 "concurrency_rounds": args.concurrency_rounds,
                 "seed": args.seed,
                 "modes": modes,
+                "pinned_cpu": args.pin_cpu if hasattr(os, "sched_setaffinity") else None,
                 "page_size_B": mmap.PAGESIZE,
+                "host_stability": {
+                    "stages": audit_jitter.proc_stat_delta(s0, s1),
+                    "ipc": audit_jitter.proc_stat_delta(s1, s2),
+                    "concurrency": audit_jitter.proc_stat_delta(s2, s3),
+                },
             },
             "modes": modes,
-            "stages": measure_stages(venvs, modes, args.rounds, args.seed),
-            "ipc": measure_ipc(venvs, modes, args.rounds, args.seed),
-            "concurrency": measure_concurrency(venvs, modes, args.concurrency_rounds),
+            "stages": stages,
+            "ipc": ipc,
+            "concurrency": concurrency,
         }
     summary = _summarize(results)
     out.mkdir(parents=True, exist_ok=True)

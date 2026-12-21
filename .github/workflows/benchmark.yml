@@ -61,12 +61,32 @@ jobs:
             cpu=$(uname -m)
           fi
           test -n "$cpu"
+          run_pinned() {
+            if command -v taskset >/dev/null 2>&1; then
+              taskset -c 0 "$@"
+            else
+              "$@"
+            fi
+          }
+          # Warm interpreter, shared libs, and page allocation outside measured series.
+          run_pinned "$RUNNER_TEMP/bench/bin/python" -IB benchmarks/release.py \
+            --wheel dist/*.whl --cpu "$cpu" --out "$RUNNER_TEMP/wheel-warmup" >/dev/null
+          "$RUNNER_TEMP/bench/bin/python" -B benchmarks/audit_jitter.py \
+            --record-host-stat "$RUNNER_TEMP/wheel_stat_start.json"
           for series in first repeat; do
-            "$RUNNER_TEMP/bench/bin/python" -IB benchmarks/release.py \
+            run_pinned "$RUNNER_TEMP/bench/bin/python" -IB benchmarks/release.py \
               --wheel dist/*.whl --cpu "$cpu" --out "benchmarks/results/linux/$series"
           done
+          "$RUNNER_TEMP/bench/bin/python" -B benchmarks/audit_jitter.py \
+            --record-host-stat "$RUNNER_TEMP/wheel_stat_end.json"
+          "$RUNNER_TEMP/bench/bin/python" -B benchmarks/audit_jitter.py \
+            --host-stat-pair "$RUNNER_TEMP/wheel_stat_start.json" "$RUNNER_TEMP/wheel_stat_end.json" \
+            --wheel-dir benchmarks/results/linux \
+            --out benchmarks/results/linux/stability.json \
+            --markdown-out benchmarks/results/linux/stability.md
+          cat benchmarks/results/linux/stability.md >> "$GITHUB_STEP_SUMMARY"
           cd benchmarks/results/linux
-          sha256sum first/*.json repeat/*.json > SHA256SUMS
+          sha256sum first/*.json repeat/*.json stability.json stability.md > SHA256SUMS
           cat SHA256SUMS
       - uses: actions/upload-artifact@v7
         with:
@@ -129,19 +149,19 @@ jobs:
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/pure-venv/bin/python" -B benchmarks/agent_ablation.py \
-            --mode offline --rounds 5 --cpu "$BENCH_CPU" \
+            --mode offline --rounds 5 --warmup-rounds 1 --pin-cpu 0 --cpu "$BENCH_CPU" \
             --out benchmarks/results/linux-ablation/agent-ablation-pure
           "$RUNNER_TEMP/native-venv/bin/python" -B benchmarks/agent_ablation.py \
-            --mode offline --rounds 5 --cpu "$BENCH_CPU" \
+            --mode offline --rounds 5 --warmup-rounds 1 --pin-cpu 0 --cpu "$BENCH_CPU" \
             --out benchmarks/results/linux-ablation/agent-ablation-native
       - name: Run system micro-ablation (pure, auto-native, resident)
         shell: bash
         run: |
           set -euo pipefail
           "$BENCH_PY" -B benchmarks/micro_ablation.py \
-            --rounds 5 --concurrency-rounds 3 --cpu "$BENCH_CPU" \
+            --rounds 5 --warmup-rounds 1 --concurrency-rounds 3 --pin-cpu 0 --cpu "$BENCH_CPU" \
             --out benchmarks/results/linux-ablation/micro-ablation
-      - name: Verify ablation artifacts and checksums
+      - name: Verify ablation artifacts, jitter telemetry, and checksums
         shell: bash
         run: |
           set -euo pipefail
@@ -153,12 +173,19 @@ jobs:
           for variant, expect_native in (("agent-ablation-pure", False), ("agent-ablation-native", True)):
               data = json.loads((root / variant / "offline_summary.json").read_text())
               assert data["meta"]["native_available"] is expect_native, (variant, data["meta"])
+              assert data["meta"]["warmup_rounds"] == 1, data["meta"]
               assert data["anomaly_interception"]["summary"]["all_24_cases_agentbuf"]["intercepted"] == 24
           micro = json.loads((root / "micro-ablation" / "summary.json").read_text())
           assert micro["meta"]["modes"] == ["pure", "auto", "resident"], micro["meta"]
+          assert micro["meta"]["warmup_rounds"] == 1, micro["meta"]
           assert len(micro["stages"]) == 21, len(micro["stages"])
           print("Verified Linux ablation JSON payloads:", micro["meta"])
           EOF
+          "$BENCH_PY" -B benchmarks/audit_jitter.py \
+            --ablation-dir benchmarks/results/linux-ablation \
+            --out benchmarks/results/linux-ablation/stability.json \
+            --markdown-out benchmarks/results/linux-ablation/stability.md
+          cat benchmarks/results/linux-ablation/stability.md >> "$GITHUB_STEP_SUMMARY"
           cd benchmarks/results/linux-ablation
           (find . -maxdepth 3 -type f ! -name SHA256SUMS -exec sha256sum {} + | LC_ALL=C sort -k2) > SHA256SUMS
           cat SHA256SUMS
@@ -224,20 +251,37 @@ jobs:
             if command -v lscpu >/dev/null 2>&1; then lscpu; fi
             sha256sum "$RUNNER_TEMP/wheels"/*.whl
           } > benchmarks/results/linux-cross-format/environment.txt
-      - name: Run binary and handoff cross-format series (first + repeat)
+      - name: Run binary and handoff cross-format series (warmup + first + repeat)
         shell: bash
         run: |
           set -euo pipefail
+          run_pinned() {
+            if command -v taskset >/dev/null 2>&1; then
+              taskset -c 0 "$@"
+            else
+              "$@"
+            fi
+          }
+          # Warm shared libs (pyarrow/msgpack/protobuf/numpy) and filesystem caches outside measured series.
           for variant in pure native; do
             py="$RUNNER_TEMP/cf-$variant/bin/python"
-            for series in first repeat; do
-              "$py" -B benchmarks/binary.py --repeats 5 \
+            run_pinned "$py" -B benchmarks/binary.py --repeats 1 \
+              --out "$RUNNER_TEMP/cf-warmup-$variant" >/dev/null
+          done
+          "$RUNNER_TEMP/cf-pure/bin/python" -B benchmarks/audit_jitter.py \
+            --record-host-stat "$RUNNER_TEMP/cf_stat_start.json"
+          for series in first repeat; do
+            for variant in pure native; do
+              py="$RUNNER_TEMP/cf-$variant/bin/python"
+              run_pinned "$py" -B benchmarks/binary.py --repeats 5 \
                 --out "benchmarks/results/linux-cross-format/binary-$variant/$series"
               "$py" -B benchmarks/handoff.py --cpu "$BENCH_CPU" \
                 --out "benchmarks/results/linux-cross-format/handoff-$variant/$series"
             done
           done
-      - name: Audit binary and handoff artifacts and compute SHA256SUMS
+          "$RUNNER_TEMP/cf-pure/bin/python" -B benchmarks/audit_jitter.py \
+            --record-host-stat "$RUNNER_TEMP/cf_stat_end.json"
+      - name: Audit binary, handoff, and jitter telemetry and compute SHA256SUMS
         shell: bash
         run: |
           set -euo pipefail
@@ -248,6 +292,12 @@ jobs:
               "$pure_py" -B benchmarks/audit_handoff.py "benchmarks/results/linux-cross-format/handoff-$variant/$series"
             done
           done
+          "$pure_py" -B benchmarks/audit_jitter.py \
+            --host-stat-pair "$RUNNER_TEMP/cf_stat_start.json" "$RUNNER_TEMP/cf_stat_end.json" \
+            --cross-format-dir benchmarks/results/linux-cross-format \
+            --out benchmarks/results/linux-cross-format/stability.json \
+            --markdown-out benchmarks/results/linux-cross-format/stability.md
+          cat benchmarks/results/linux-cross-format/stability.md >> "$GITHUB_STEP_SUMMARY"
           cd benchmarks/results/linux-cross-format
           (find . -maxdepth 3 -type f ! -name SHA256SUMS -exec sha256sum {} + | LC_ALL=C sort -k2) > SHA256SUMS
           cat SHA256SUMS

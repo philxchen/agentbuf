@@ -25,7 +25,6 @@ import os
 import platform
 import random
 import re
-import shutil
 import signal
 import statistics
 import struct
@@ -40,6 +39,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HERE = Path(__file__).resolve()
+if str(HERE.parent) not in sys.path:
+    sys.path.insert(0, str(HERE.parent))
+
+import audit_jitter
 
 BASE_SCHEMA = (
     ("utc", "q", "unix_s"),
@@ -607,8 +610,9 @@ def _pack_raises(agentbuf, schema, rows) -> bool:
         return True
 
 
-def _local_pipeline_worker(mode: str, n: int) -> dict:
+def _local_pipeline_worker(mode: str, n: int, *, pin_cpu: int | None = None) -> dict:
     """Time local end-to-end tool serialization + parsing + aggregation in one subprocess."""
+    audit_jitter.apply_cpu_pin(pin_cpu)
     sys.path.insert(0, str(ROOT / "src"))
     import agentbuf
 
@@ -623,52 +627,53 @@ def _local_pipeline_worker(mode: str, n: int) -> dict:
         sum(b.column("elapsed"))
 
     now = time.perf_counter_ns
-    if mode == "inline_csv":
-        t0 = now()
-        payload = _format_csv(BASE_SCHEMA, rows)
-        t1 = now()
-        reader = csv.DictReader(io.StringIO(payload.decode("utf-8")))
-        total = sum(int(r["elapsed"]) for r in reader)
-        t2 = now()
-        payload_b = len(payload)
-    elif mode == "inline_json_rows":
-        t0 = now()
-        payload = _format_json_rows(rows)
-        t1 = now()
-        parsed = json.loads(payload.decode("utf-8"))
-        total = sum(r[2] for r in parsed)
-        t2 = now()
-        payload_b = len(payload)
-    elif mode == "inline_json_objects":
-        t0 = now()
-        payload = _format_json_objects(BASE_SCHEMA, rows)
-        t1 = now()
-        parsed = json.loads(payload.decode("utf-8"))
-        total = sum(r["elapsed"] for r in parsed)
-        t2 = now()
-        payload_b = len(payload)
-    elif mode == "agentbuf_buffer":
-        t0 = now()
-        payload, ref = agentbuf.pack_rows(BASE_SCHEMA, rows)
-        wire = agentbuf.dump_ref(ref)
-        t1 = now()
-        with agentbuf.read_buffer(payload, wire, expected_schema=BASE_SCHEMA) as b:
-            total = sum(b.column("elapsed"))
-        t2 = now()
-        payload_b = len(payload) + len(wire)
-    elif mode == "agentbuf_file":
-        with tempfile.TemporaryDirectory() as td:
-            (Path(td) / "runs").mkdir()
+    with audit_jitter.pause_gc():
+        if mode == "inline_csv":
             t0 = now()
-            ref = agentbuf.publish(td, "runs/t.bin", BASE_SCHEMA, rows)
+            payload = _format_csv(BASE_SCHEMA, rows)
+            t1 = now()
+            reader = csv.DictReader(io.StringIO(payload.decode("utf-8")))
+            total = sum(int(r["elapsed"]) for r in reader)
+            t2 = now()
+            payload_b = len(payload)
+        elif mode == "inline_json_rows":
+            t0 = now()
+            payload = _format_json_rows(rows)
+            t1 = now()
+            parsed = json.loads(payload.decode("utf-8"))
+            total = sum(r[2] for r in parsed)
+            t2 = now()
+            payload_b = len(payload)
+        elif mode == "inline_json_objects":
+            t0 = now()
+            payload = _format_json_objects(BASE_SCHEMA, rows)
+            t1 = now()
+            parsed = json.loads(payload.decode("utf-8"))
+            total = sum(r["elapsed"] for r in parsed)
+            t2 = now()
+            payload_b = len(payload)
+        elif mode == "agentbuf_buffer":
+            t0 = now()
+            payload, ref = agentbuf.pack_rows(BASE_SCHEMA, rows)
             wire = agentbuf.dump_ref(ref)
             t1 = now()
-            with agentbuf.open_verified(td, wire, expected_schema=BASE_SCHEMA) as b:
+            with agentbuf.read_buffer(payload, wire, expected_schema=BASE_SCHEMA) as b:
                 total = sum(b.column("elapsed"))
             t2 = now()
-            payload_b = len(wire)
-    else:
-        raise ValueError(f"unknown mode {mode}")
+            payload_b = len(payload) + len(wire)
+        elif mode == "agentbuf_file":
+            with tempfile.TemporaryDirectory() as td:
+                (Path(td) / "runs").mkdir()
+                t0 = now()
+                ref = agentbuf.publish(td, "runs/t.bin", BASE_SCHEMA, rows)
+                wire = agentbuf.dump_ref(ref)
+                t1 = now()
+                with agentbuf.open_verified(td, wire, expected_schema=BASE_SCHEMA) as b:
+                    total = sum(b.column("elapsed"))
+                t2 = now()
+                payload_b = len(wire)
+        else:
+            raise ValueError(f"unknown mode {mode}")
 
     if total != expected:
         raise ValueError("wrong aggregate")
@@ -682,17 +687,33 @@ def _local_pipeline_worker(mode: str, n: int) -> dict:
     }
 
 
-def measure_local_pipelines(rounds: int, seed: int) -> list[dict]:
+def measure_local_pipelines(
+    rounds: int,
+    seed: int,
+    *,
+    warmup_rounds: int = 1,
+    pin_cpu: int | None = None,
+) -> list[dict]:
     modes = ("inline_csv", "inline_json_rows", "inline_json_objects", "agentbuf_buffer", "agentbuf_file")
     scales = (100, 1_000, 10_000, 100_000)
     rng = random.Random(seed)
+    pin_args = ["--pin-cpu", str(pin_cpu)] if pin_cpu is not None else []
+    for _ in range(warmup_rounds):
+        warm_jobs = [(m, n) for m in modes for n in scales]
+        rng.shuffle(warm_jobs)
+        for m, n in warm_jobs:
+            subprocess.run(
+                [sys.executable, "-B", str(HERE), *pin_args, "--worker-pipeline", m, str(n)],
+                stdout=subprocess.DEVNULL,
+                check=True,
+            )
     samples = []
     for r in range(1, rounds + 1):
         jobs = [(m, n) for m in modes for n in scales]
         rng.shuffle(jobs)
         for m, n in jobs:
             out = subprocess.check_output(
-                [sys.executable, "-B", str(HERE), "--worker-pipeline", m, str(n)],
+                [sys.executable, "-B", str(HERE), *pin_args, "--worker-pipeline", m, str(n)],
                 text=True,
             )
             samples.append({"round": r, **json.loads(out)})
@@ -700,6 +721,7 @@ def measure_local_pipelines(rounds: int, seed: int) -> list[dict]:
     for n in scales:
         for m in modes:
             grp = [s for s in samples if s["mode"] == m and s["rows"] == n]
+            tot_st = audit_jitter.distribution_stats([g["total_ms"] for g in grp], digits=3)
             medians.append(
                 {
                     "rows": n,
@@ -708,6 +730,8 @@ def measure_local_pipelines(rounds: int, seed: int) -> list[dict]:
                     "produce_ms": round(statistics.median(g["produce_ms"] for g in grp), 3),
                     "consume_ms": round(statistics.median(g["consume_ms"] for g in grp), 3),
                     "total_ms": round(statistics.median(g["total_ms"] for g in grp), 3),
+                    "total_iqr_pct": tot_st["iqr_pct"],
+                    "total_p90_ms": tot_st["p90"],
                 }
             )
     return medians
@@ -892,38 +916,6 @@ def run_llm_ablation(args) -> dict:
     return {"provider": args.provider, "model": args.model, "trials": trials}
 
 
-def _detect_cpu() -> str:
-    """Best-effort CPU model detection across Linux and macOS."""
-    if sys.platform == "linux":
-        cpuinfo = Path("/proc/cpuinfo")
-        if cpuinfo.is_file():
-            for line in cpuinfo.read_text(errors="replace").splitlines():
-                if line.startswith("model name") and ":" in line:
-                    model = line.split(":", 1)[1].strip()
-                    if model:
-                        return model
-        lscpu = shutil.which("lscpu")
-        if lscpu:
-            out = subprocess.run([lscpu], capture_output=True, text=True, check=False).stdout
-            for line in out.splitlines():
-                if line.startswith("Model name:") and ":" in line:
-                    model = line.split(":", 1)[1].strip()
-                    if model:
-                        return model
-    elif sys.platform == "darwin":
-        sysctl = shutil.which("sysctl")
-        if sysctl:
-            out = subprocess.run(
-                [sysctl, "-n", "machdep.cpu.brand_string"],
-                capture_output=True,
-                text=True,
-                check=False,
-            ).stdout.strip()
-            if out:
-                return out
-    return platform.processor() or platform.machine()
-
-
 def _native_available() -> bool:
     """Check whether agentbuf-native is importable without triggering lazy load."""
     try:
@@ -936,7 +928,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("offline", "llm"), default="offline")
     parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument("--warmup-rounds", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--pin-cpu", type=int, default=None)
     parser.add_argument("--tokenizer", default="cl100k_base")
     parser.add_argument("--cpu", default="")
     parser.add_argument("--out", type=Path, default=ROOT / "benchmarks/results/agent-ablation")
@@ -950,30 +944,49 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.worker_pipeline:
-        print(json.dumps(_local_pipeline_worker(args.worker_pipeline[0], int(args.worker_pipeline[1]))))
+        print(
+            json.dumps(
+                _local_pipeline_worker(
+                    args.worker_pipeline[0], int(args.worker_pipeline[1]), pin_cpu=args.pin_cpu
+                )
+            )
+        )
         return 0
 
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     if args.mode == "offline":
+        footprint = measure_context_footprint(args.tokenizer)
+        anomalies = measure_anomalies()
+        s0 = audit_jitter.sample_proc_stat()
+        pipelines = measure_local_pipelines(
+            args.rounds,
+            args.seed,
+            warmup_rounds=args.warmup_rounds,
+            pin_cpu=args.pin_cpu,
+        )
+        s1 = audit_jitter.sample_proc_stat()
         report = {
             "meta": {
                 "timestamp_utc": datetime.now(UTC).isoformat(),
-                "cpu": args.cpu or _detect_cpu(),
+                "cpu": args.cpu or audit_jitter.detect_cpu(),
                 "platform": platform.platform(),
                 "python": platform.python_implementation() + " " + platform.python_version(),
                 "native_available": _native_available(),
                 "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                 "mode": "offline",
+                "warmup_rounds": args.warmup_rounds,
+                "pinned_cpu": args.pin_cpu if hasattr(os, "sched_setaffinity") else None,
+                "host_stability": audit_jitter.proc_stat_delta(s0, s1),
                 "note": (
                     "Offline mode empirically measures context UTF-8 bytes, lexemes, optional tiktoken "
                     "BPE tokens if installed, 24-case anomaly interception rate, and local tool-pipeline "
                     "latency. Live LLM hallucination rate and API token/latency require --mode llm with API credentials."
                 ),
             },
-            "context_footprint": measure_context_footprint(args.tokenizer),
-            "anomaly_interception": measure_anomalies(),
-            "local_pipeline_latency": measure_local_pipelines(args.rounds, args.seed),
+            "context_footprint": footprint,
+            "anomaly_interception": anomalies,
+            "local_pipeline_latency": pipelines,
         }
         (out / "offline_summary.json").write_text(json.dumps(report, indent=2) + "\n")
         print(f"Saved offline agent ablation to {out / 'offline_summary.json'}")
