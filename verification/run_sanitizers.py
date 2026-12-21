@@ -165,6 +165,33 @@ def _supports_libfuzzer(compiler: str, flags: list[str]) -> bool:
         return probe.returncode == 0
 
 
+def _resolve_linux_runtime(compiler: str, soname: str) -> str | None:
+    """Resolve a Linux sanitizer shared library via compiler queries and resource dir."""
+    out = subprocess.run([compiler, f"-print-file-name={soname}"], capture_output=True, text=True, check=False)
+    cand = out.stdout.strip()
+    if cand and Path(cand).is_file():
+        return str(Path(cand).resolve())
+    rdir = subprocess.run([compiler, "-print-resource-dir"], capture_output=True, text=True, check=False)
+    if rdir.returncode == 0:
+        res_root = Path(rdir.stdout.strip())
+        if res_root.is_dir():
+            for match in sorted(res_root.rglob(soname)):
+                if match.is_file():
+                    return str(match.resolve())
+    return None
+
+
+def _bypass_darwin_framework_stub(venv_py: Path) -> None:
+    """Point macOS framework venv Python directly at Python.app so DYLD_INSERT_LIBRARIES survives."""
+    if sys.platform != "darwin":
+        return
+    resolved = venv_py.resolve()
+    framework_app = resolved.parent.parent / "Resources/Python.app/Contents/MacOS/Python"
+    if framework_app.is_file() and venv_py.is_symlink():
+        venv_py.unlink()
+        venv_py.symlink_to(framework_app)
+
+
 def _find_asan_preload(compiler: str, built_so: Path) -> list[str]:
     if sys.platform == "darwin":
         res = subprocess.run(
@@ -192,19 +219,31 @@ def _find_asan_preload(compiler: str, built_so: Path) -> list[str]:
         libs: list[str] = []
         ldd = subprocess.run(["ldd", str(built_so)], capture_output=True, text=True, check=False)
         for line in ldd.stdout.splitlines():
-            if "libasan" in line or "libclang_rt.asan" in line or "libubsan" in line:
+            if "asan" in line or "ubsan" in line:
                 parts = line.split("=>")
+                soname = parts[0].strip().split()[0]
+                if len(parts) == 1 and Path(soname).is_file():
+                    libs.append(soname)
+                    continue
                 if len(parts) == 2:
                     path_str = parts[1].strip().split()[0]
                     if Path(path_str).is_file():
                         libs.append(path_str)
+                        continue
+                resolved = _resolve_linux_runtime(compiler, soname)
+                if resolved:
+                    libs.append(resolved)
         if not libs:
-            for name in ("libasan.so",):
-                out = subprocess.run([compiler, f"-print-file-name={name}"], capture_output=True, text=True, check=False)
-                cand = out.stdout.strip()
-                if cand and Path(cand).is_file():
-                    libs.append(cand)
-        return libs
+            for name in (
+                "libasan.so",
+                "libclang_rt.asan-x86_64.so",
+                "libclang_rt.asan-aarch64.so",
+                "libclang_rt.asan.so",
+            ):
+                resolved = _resolve_linux_runtime(compiler, name)
+                if resolved:
+                    libs.append(resolved)
+        return list(dict.fromkeys(libs))
 
     return []
 
@@ -259,6 +298,7 @@ def main() -> int:
         venv_dir = work / "venv"
         subprocess.run(["uv", "--no-cache", "venv", "--no-project", "--python", sys.executable, str(venv_dir)], check=True)
         venv_py = venv_dir / "bin/python"
+        _bypass_darwin_framework_stub(venv_py)
         purelib = Path(
             subprocess.check_output(
                 [str(venv_py), "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
@@ -311,8 +351,16 @@ def main() -> int:
             joined = ":".join(preload_libs)
             env["DYLD_INSERT_LIBRARIES"] = joined
             env["AGENTBUF_ASAN_PRELOAD"] = joined
-        elif sys.platform.startswith("linux") and preload_libs:
-            env["LD_PRELOAD"] = ":".join(preload_libs)
+        elif sys.platform.startswith("linux"):
+            if extra_shared and not preload_libs:
+                raise RuntimeError("Could not locate ASan/UBSan runtime library for LD_PRELOAD")
+            if preload_libs:
+                joined = ":".join(preload_libs)
+                env["LD_PRELOAD"] = f"{joined}:{env['LD_PRELOAD']}" if env.get("LD_PRELOAD") else joined
+                lib_dirs = ":".join(dict.fromkeys(str(Path(p).parent) for p in preload_libs))
+                env["LD_LIBRARY_PATH"] = (
+                    f"{lib_dirs}:{env['LD_LIBRARY_PATH']}" if env.get("LD_LIBRARY_PATH") else lib_dirs
+                )
 
         # Ensure tests run with instrumented _native loaded via venv.
         subprocess.run(
