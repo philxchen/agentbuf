@@ -1,0 +1,32 @@
+{
+  "started_utc": "2026-12-21T12:47:15.477805+00:00",
+  "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+  "cpu": "AMD EPYC 9V45 96-Core Processor",
+  "python": "CPython 3.14.3",
+  "packages": {
+    "numpy": "2.5.5",
+    "msgpack": "1.2.4",
+    "pyarrow": "26.0.1"
+  },
+  "revision": "5013ecbe876825f15ebd3248a8e638e808a448c1",
+  "sources": {
+    "benchmarks/binary.py": "1817c00455616baa5f54a4c2a9550a8d27c796a815a3d2cb02da6ce909881a14",
+    "benchmarks/handoff_worker.py": "7fa40a7e758eca56c4884c203517e7cd9b413323d4ba9f5d5c61bd41e8551be0",
+    "benchmarks/handoff.py": "4a825976f1ad483f9251e3c905e0e405521b60c550a96ceefdbc771a9947a356",
+    "src/agentbuf/__init__.py": "ec228ee24e57e05df07535cf65090a26343d5905f8498346a01fd0df16eb1ea0",
+    "src/agentbuf/batch.py": "9872c04e9b2cb645e3f5f7b07eb4b4147caeca70470c2c1ca72f33348854bd2b",
+    "src/agentbuf/buffer.py": "8c243b55403125be67f6a135351f49416ef249c3b0d7b10454446880ab309c32",
+    "src/agentbuf/codec.py": "6b74d0be35c975f86199ed3639fce4864ca6e27f0af04889428e3caf29d05e1a",
+    "src/agentbuf/errors.py": "c00c165eaea770d7c26ccc34ed3df8074a208e27cff0a6f9638c1b3357cbf710",
+    "src/agentbuf/reference.py": "b62cb12547628525f01ab7daf633c67669c314701b2e9823ef40a7cf71dbed49",
+    "src/agentbuf/storage.py": "74257a38ab56568441b6c426ee223c4015ea5a36805c87675c7b439876d1c244"
+  },
+  "rounds": 5,
+  "seed": 42,
+  "cache": "immediate read after publication, OS cache uncontrolled",
+  "files": {
+    "samples.csv": "c07f6ea942df52ab127835cc836ff192b260afbc6589b76d84e6b971ea43bc4f",
+    "medians.csv": "5c8fdb0cf51ab3c8be14869042070d297bde43fa2b19b16d0aa37561dcbc2037"
+  },
+  "finished_utc": "2026-12-21T12:48:06.837710+00:00"
+}

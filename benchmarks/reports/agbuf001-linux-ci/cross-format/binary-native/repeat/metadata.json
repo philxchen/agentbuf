@@ -1,0 +1,16 @@
+{
+  "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+  "python": "CPython 3.14.3",
+  "packages": {
+    "msgpack": "1.2.4",
+    "protobuf": "7.37.1",
+    "pyarrow": "26.0.1",
+    "numpy": "2.5.5"
+  },
+  "repeats": 5,
+  "worker_sha256": "7a4db367917b96f1f69e55c60a3087fe4122f75130ae5bdcb7b4c54192bb4219",
+  "files": {
+    "samples.csv": "c4ea1021ad4d084514864787625fbfaf0a618acc832b689d8a79980d64e851f8",
+    "medians.csv": "3ce9d9556543e3a0293ae7793ec5ee841e5f688eab209f1cd27e9b91139edcc4"
+  }
+}

@@ -65,3 +65,47 @@ jobs:
             CXX=g++ "$RUNNER_TEMP/gcc-venv/bin/python" -B -m unittest discover -s native/tests -v
             "$RUNNER_TEMP/gcc-venv/bin/python" -B -c "import sys, unittest; sys.path.insert(0, 'tests'); import agentbuf; assert agentbuf.preload(required=True); res = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover('tests')); sys.exit(0 if res.wasSuccessful() and not res.skipped else 1)"
           fi
+
+  verification:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "latest"
+          enable-cache: false
+      - name: Run Z3 formal proofs and negative mutations
+        run: uv run --python 3.14 --script verification/formal_proofs.py --require-native
+      - name: Run Hypothesis differential and closed-registry properties
+        run: uv run --python 3.14 --script verification/test_properties.py --examples 200 --require-native
+      - name: Run ASan/UBSan extension tests and C++23 kernel fuzzer
+        run: uv run --no-project --python 3.14 python -B verification/run_sanitizers.py --fuzz-iters 50000
+      - name: Audit wheel isolation and zero runtime dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv build --wheel --out-dir "$RUNNER_TEMP/audit-wheels" .
+          uv build --python "$(uv run --no-project --python 3.14 python -B -c 'import sys; print(sys.executable)')" --no-build-isolation --wheel --out-dir "$RUNNER_TEMP/audit-wheels" native
+          uv run --no-project --python 3.14 python -B - "$RUNNER_TEMP/audit-wheels" <<'PY'
+          import sys, zipfile
+          from email.parser import BytesParser
+          from pathlib import Path
+          wheels = sorted(Path(sys.argv[1]).glob("*.whl"))
+          assert len(wheels) == 2, wheels
+          for whl in wheels:
+              with zipfile.ZipFile(whl) as zf:
+                  names = [e.filename for e in zf.infolist() if not e.is_dir()]
+                  bad = [n for n in names if "verification" in Path(n).parts or n.endswith(".hpp")]
+                  assert not bad, f"{whl.name} polluted with {bad}"
+                  meta_name = next(n for n in names if n.endswith(".dist-info/METADATA"))
+                  meta = BytesParser().parsebytes(zf.read(meta_name))
+                  assert "Requires-Dist" not in meta, f"{whl.name} has Requires-Dist"
+                  print(f"Audited {whl.name}: {len(names)} files, 0 verification/ leaks, 0 Requires-Dist")
+          PY

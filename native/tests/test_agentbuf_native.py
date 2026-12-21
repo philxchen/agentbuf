@@ -329,6 +329,61 @@ with agentbuf.read_buffer(data, ref, expected_schema=schema) as b:
                 read_buffer(bytes(bad_payload), bad_ref, expected_schema=d_schema)
             self.assertEqual(exc.exception.code, "nonfinite_double")
 
+    def test_iterator_and_kernel_boundary_regressions(self):
+        # Strided ColumnIter reaching exact end of buffer at non-zero col_offset
+        # across kColumnChunkRows (4096) and 4097 rows.
+        schema = (("a", "b", "u"), ("b", "q", "u"))
+        for nrows in (1, 4096, 4097):
+            rows = [(i % 120, i * 17 - 1000) for i in range(nrows)]
+            data, ref = pack_rows(schema, rows)
+            with read_buffer(data, ref, expected_schema=schema) as b:
+                self.assertEqual(list(b.column("b")), [r[1] for r in rows])
+
+        # Truncated bytearray mid-iteration raises ValueError cleanly for ColumnIter & ScanIter.
+        buf = bytearray(b"\x01" + (42).to_bytes(8, "little", signed=True)) * 4100
+        open_flag = [True]
+        col_it = _native.iter_column(buf, open_flag, 1, ord("q"), 9, 0, 4100)
+        self.assertEqual(next(col_it), 42)
+        del buf[9 * 4096 :]
+        for _ in range(4095):
+            self.assertEqual(next(col_it), 42)
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            next(col_it)
+
+        scan_buf = bytearray(b"\x02" + (7).to_bytes(4, "little", signed=True)) * 100
+        scan_it = _native.iter_scan(scan_buf, [True], b"\x01\x00", b"i", 5, 0, 100)
+        del scan_buf[20:]
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            next(scan_it)
+
+        # Oversized stride (> 2048) is rejected fail-closed without attempting large allocation.
+        for bad_stride in (2049, sys.maxsize):
+            with self.assertRaises(ValueError):
+                _native.iter_scan(b"", [True], b"\x00\x00", b"b", bad_stride, 0, 1)
+            with self.assertRaises(ValueError):
+                _native.iter_column(b"", [True], 0, ord("b"), bad_stride, 0, 1)
+            with self.assertRaises(ValueError):
+                _native.all_finite_doubles(b"", bad_stride, b"\x00\x00")
+        self.assertEqual(
+            list(_native.iter_scan(b"", [True], b"\x00\x00", b"b", 2048, 0, 0)), []
+        )
+
+        # all_finite_doubles edge cases: empty, stride < 8, bad offsets, unaligned, non-contiguous, 256 doubles.
+        self.assertTrue(_native.all_finite_doubles(b"", 8, b"\x00\x00"))
+        with self.assertRaisesRegex(ValueError, "invalid stride"):
+            _native.all_finite_doubles(b"\x00" * 4, 4, b"\x00\x00")
+        with self.assertRaisesRegex(ValueError, "invalid double_offsets"):
+            _native.all_finite_doubles(b"\x00" * 8, 8, b"\x02\x00")
+        with self.assertRaises(ValueError):
+            _native.all_finite_doubles(b"\x00" * 9, 8, b"\x00\x00")
+        with self.assertRaises(BufferError):
+            _native.all_finite_doubles(memoryview(b"\x00" * 16)[::2], 8, b"\x00\x00")
+        offs256 = b"".join((8 * i).to_bytes(2, "little") for i in range(256))
+        self.assertTrue(_native.all_finite_doubles(b"\x00" * 2048, 2048, offs256))
+        bad_row = bytearray(b"\x00" * 2048)
+        bad_row[-8:] = (0x7FF8000000000000).to_bytes(8, "little")
+        self.assertFalse(_native.all_finite_doubles(bytes(bad_row), 2048, offs256))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

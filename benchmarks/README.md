@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-This directory contains the canonical `AGBUF001` benchmark drivers, standard-library audit tools, jitter diagnostics, and the archived `AGBUF001` reports (`reports/agbuf001-cross-format/` and `reports/agbuf001-ablation/`).
+This directory contains the canonical `AGBUF001` benchmark drivers, standard-library audit tools, jitter diagnostics, and the archived `AGBUF001` reports (`reports/agbuf001-cross-format/`, `reports/agbuf001-ablation/`, and `reports/agbuf001-linux-ci/`).
 
 ## Latest Measurements (`AGBUF001` / Minimized TCB)
 
@@ -12,6 +12,9 @@ This directory contains the canonical `AGBUF001` benchmark drivers, standard-lib
 - **[AGBUF001 Agent & System Ablation Report](reports/agbuf001-ablation/README.md)** ([stability summary](reports/agbuf001-ablation/stability.md)): Executed [agent_ablation.py](agent_ablation.py) (`--mode offline` in isolated `pure` and `native` wheel venvs) and [micro_ablation.py](micro_ablation.py) (`pure`, `auto`, `resident`) on Apple M4 Pro (`macOS 27.3` arm64, CPython `3.14.3`, 5 rounds + 1 warmup).
   - **Context reduction & anomaly interception**: Passing a `207–222 B` AgentBuf `Reference` at `10,000–1,000,000` rows reduces context bytes by **`99.900%–99.999%`** vs. CSV and **`99.960%–100.000%`** vs. JSON objects. Across 24 adversarial vectors, AgentBuf intercepts **`24/24` (`100.0%`)**, vs. **`3/16` (`18.8%`)** naive inline CSV, **`2/16` (`12.5%`)** naive inline JSON, and **`2/8` (`25.0%`)** naive pass-by-reference JSON. On `100,000` local rows (`native` env), `agentbuf_buffer` finishes in **`4.750 ms`** and `agentbuf_file` in **`10.941 ms`** (vs. `68.734 ms` JSON objects and `76.524 ms` CSV).
   - **`publish()` & cold-startup bottlenecks**: On `100,000` `small` rows (`auto`, `3.0667 ms`), `publish()` spends **`49.5%`** encoding (`1.5191 ms`), **`17.9%`** in SHA-256 (`0.5477 ms`), **`11.4%`** in `fchmod`+`fsync`+`close` (`0.3493 ms`), **`10.9%`** in `os.link`+`unlink` (`0.3347 ms`), and **`6.1%`** in write/flush (`0.1862 ms`), vs. **`94.1%`** pure Python encode (`12.8851 ms` total); at `1,000,000` rows (`auto`, `22.7650 ms`), encode is **`67.6%`** and SHA-256 is **`23.0%`** (`fsync` `1.2%`, `link` `1.4%`), whereas at `100` rows (`0.5218 ms`), POSIX metadata (`59.4%` link/unlink, `15.0%` fsync, `15.6%` write) dominates. On `100,000` `mixed` rows, C++23 `all_finite_doubles` cuts float checks from `3.0305 ms` to **`0.0271 ms`** (**112×**). Across cold two-process file IPC (`auto`, `100–100,000` rows), startup + import + pipe overhead takes **`78.4%–98.0%`** of wall time (`66.97–83.636 ms` cold vs. **`1.098–13.905 ms`** resident, **6.0×–61.0×** speedup; `159.667 ms` vs. **`88.659 ms`** at `1,000,000` rows).
+- **[AGBUF001 Linux CI Report (Run 50803247757)](reports/agbuf001-linux-ci/README.md)** ([pooled in-memory CSV](reports/agbuf001-linux-ci/combined-binary.csv), [pooled handoff CSV](reports/agbuf001-linux-ci/combined-handoff.csv)): Executed all three `Linux benchmarks` CI jobs on `Linux 7.0.0-1024-azure` (`x86_64`, CPython `3.14.3`, Ubuntu `clang 21.1.8`) at commit `5013ecb`:
+  - **Wheel page residency & cross-format (`AMD EPYC 9V45 96-Core Processor`, 10 trials)**: `mincore` verified `0 / 4,151` 4-KiB pages cold (`48.998 ms` verify) vs. `4,151 / 4,151` warm (`8.545 ms` verify) on the `17,000,040 B` file. On `100,000` small ints in memory, AgentBuf finished in **`20.499 ms`** (pure) and **`6.453 ms`** (auto native) vs. `46.563 ms` `struct`, `47.854 ms` Arrow IPC, `51.642 ms` Protobuf, and `79.836 ms` MessagePack. On the `1,000,000`-row two-process file handoff, AgentBuf finished in **`636.75 ms`** (pure) and **`408.81 ms`** (auto native, `215.40 ms` publish, `6.597 ms` single-column `mmap` scan vs. `35.875 ms` pure) vs. `1,147.19 ms` MessagePack, `1,148.33 ms` Arrow IPC, `1,428.05 ms` JSON rows, and `2,373.74 ms` JSON objects.
+  - **Agent & system ablation (`Intel Xeon 6973P-C`, `taskset -c 0`)**: On `100,000` local rows (`native` env), `agentbuf_buffer` finished in **`7.976 ms`** and `agentbuf_file` in **`17.292 ms`** (vs. `105.664 ms` JSON objects and `110.585 ms` CSV). Azure virtual-disk `fsync` dominated `publish()` (`70.1%` of `10.0220 ms` at `100,000` rows; `76.6%` of `144.6026 ms` at `1,000,000` rows in `auto`), and `82.91 ms` cold Python + `import agentbuf` made resident file IPC **14.7×–238.5×** faster (`1.080–19.016 ms` vs. `257.590–279.595 ms` cold at `100–100,000` rows).
 
 ## Benchmark Suite Overview
 
@@ -25,6 +28,7 @@ This directory contains the canonical `AGBUF001` benchmark drivers, standard-lib
 | [audit_jitter.py](audit_jitter.py) | Host stability telemetry (`/proc/stat` steal%, CPU pinning), quantile/IQR summaries, and paired drift checks |
 | [reports/agbuf001-cross-format/](reports/agbuf001-cross-format/README.md) | Verified `AGBUF001` cross-format archive (`SHA256SUMS` protected) |
 | [reports/agbuf001-ablation/](reports/agbuf001-ablation/README.md) | Verified `AGBUF001` agent & system micro-ablation archive (`SHA256SUMS` protected) |
+| [reports/agbuf001-linux-ci/](reports/agbuf001-linux-ci/README.md) | Verified `AGBUF001` Linux CI archive from GitHub Actions run `50803247757` (`SHA256SUMS` protected) |
 
 ## Audit and Reproduce
 
@@ -35,6 +39,7 @@ uv --no-cache run --no-project python -B -m unittest discover -s benchmarks -v
 uv --no-cache run --no-project python -B benchmarks/compare.py
 uv --no-cache run --no-project python -B benchmarks/audit_handoff.py --pooled
 uv --no-cache run --no-project python -B benchmarks/audit_jitter.py --ablation-dir benchmarks/reports/agbuf001-ablation
+uv --no-cache run --no-project python -B benchmarks/audit_release.py benchmarks/reports/agbuf001-linux-ci/wheel-residency
 ```
 
 Run the `AGBUF001` drivers into a new output directory under `benchmarks/results/` (gitignored):

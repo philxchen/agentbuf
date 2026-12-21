@@ -26,6 +26,18 @@ MANIFESTS = {
     HERE / "reports/agbuf001-cross-format/handoff-native/repeat": (
         "10f270fc0fde1c9e7fd87f7821e944bfcf938abc55adb52235d07fe45b5020f9"
     ),
+    HERE / "reports/agbuf001-linux-ci/cross-format/handoff-pure/first": (
+        "f11e7c4cd4a180a08aa37ae3e373f66d67ad40ebbb6416d5d755e0e8eb1442a6"
+    ),
+    HERE / "reports/agbuf001-linux-ci/cross-format/handoff-pure/repeat": (
+        "dde6e23ae661eb703f33cb1f94aac2de50b9209995bcc23374e9ea455d063237"
+    ),
+    HERE / "reports/agbuf001-linux-ci/cross-format/handoff-native/first": (
+        "886ec18c4e2c2811e4c633c83234a01603cf403175048849e0d858299d5c01b9"
+    ),
+    HERE / "reports/agbuf001-linux-ci/cross-format/handoff-native/repeat": (
+        "062ee6bf99680a301dabfcd594efebd409063b7585485ef32540cf2a1e6db6cf"
+    ),
 }
 TIMES = ("publish_ms", "verify_ms", "single_ms", "pair_ms", "wall_ms")
 COUNTS = ("payload_B", "ref_B", "producer_rss_B", "consumer_rss_B", "elapsed_sum", "ok_sum")

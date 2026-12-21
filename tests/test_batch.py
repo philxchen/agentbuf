@@ -118,10 +118,19 @@ class BatchTests(unittest.TestCase):
             done = b2.column("ms")
             self.assertEqual(list(done), [42, 17])
             empty_pending = b2.column("ms", start=2, stop=0)
+            # Consuming the final row without hitting StopIteration keeps iterator live until closed.
+            at_end_col = b2.column("ms")
+            self.assertEqual((next(at_end_col), next(at_end_col)), (42, 17))
+            at_end_scan = b2.scan(["ms"])
+            self.assertEqual((next(at_end_scan), next(at_end_scan)), ((42,), (17,)))
         with self.assertRaises(StopIteration):
             next(done)
         with self.assertRaises(ValueError):
             next(empty_pending)
+        with self.assertRaises(ValueError):
+            next(at_end_col)
+        with self.assertRaises(ValueError):
+            next(at_end_scan)
         for action in (
             lambda: iter(b),
             lambda: b[0],

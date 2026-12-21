@@ -6,7 +6,7 @@ English · [简体中文](README.zh-CN.md)
 
 **Development build `0.1.0rc2.dev0` · Python 3.11–3.15 · macOS and Linux · Zero-dependency standard-library wheel (`agentbuf`) + optional C++23 accelerator (`agentbuf-native`)**
 
-[Canonical Wire Protocol (`AGBUF001`)](PROTOCOL.md) · [AGBUF001 Cross-Format Benchmarks](benchmarks/reports/agbuf001-cross-format/README.md) · [Agent & System Ablations](benchmarks/reports/agbuf001-ablation/README.md) · [Benchmarks Overview](benchmarks/README.md) · [Two-Process Examples](examples/) · [License (Apache-2.0)](LICENSE) · [Repository](https://github.com/philxchen/agentbuf) · [Issues](https://github.com/philxchen/agentbuf/issues)
+[Canonical Wire Protocol (`AGBUF001`)](PROTOCOL.md) · [AGBUF001 Cross-Format Benchmarks](benchmarks/reports/agbuf001-cross-format/README.md) · [Agent & System Ablations](benchmarks/reports/agbuf001-ablation/README.md) · [Linux CI Benchmarks](benchmarks/reports/agbuf001-linux-ci/README.md) · [Benchmarks Overview](benchmarks/README.md) · [Two-Process Examples](examples/) · [License (Apache-2.0)](LICENSE) · [Repository](https://github.com/philxchen/agentbuf) · [Issues](https://github.com/philxchen/agentbuf/issues)
 
 ---
 
@@ -21,6 +21,7 @@ English · [简体中文](README.zh-CN.md)
 - [API at a glance](#api-at-a-glance)
 - [Limits, scope, and non-goals](#limits-scope-and-non-goals)
 - [Run the tests](#run-the-tests)
+- [Verification & assurance](#verification--assurance)
 - [Performance](#performance)
 - [FAQ](#faq)
 - [License](#license)
@@ -120,7 +121,7 @@ The pipes carry 192 and 222 bytes respectively. The files remain under `$root` a
 
 ## AgentBuf vs. JSON, MessagePack, Protobuf, and Arrow IPC
 
-The table below summarizes verified scope and measured tradeoffs on the repository's 4-column integer timing workload (Apple M4 Pro, CPython 3.14.3, uncompressed data, full consumer verification under the canonical `AGBUF001` / 5-key `version: 1` reference format). See the [AGBUF001 cross-format report](benchmarks/reports/agbuf001-cross-format/README.md) and [benchmarks overview](benchmarks/README.md) for exact measurement boundaries.
+The table below summarizes verified scope and measured tradeoffs on the repository's 4-column integer timing workload (Apple M4 Pro, CPython 3.14.3, uncompressed data, full consumer verification under the canonical `AGBUF001` / 5-key `version: 1` reference format). See the [AGBUF001 cross-format report](benchmarks/reports/agbuf001-cross-format/README.md), [Linux CI report](benchmarks/reports/agbuf001-linux-ci/README.md), and [benchmarks overview](benchmarks/README.md) for exact measurement boundaries (on Linux CI `AMD EPYC 9V45`, AgentBuf auto-native finishes 100k small ints in `6.453 ms` and 1M handoff in `408.81 ms`).
 
 | Format | Runtime deps | 1M file / ref size | 1M handoff median | Consumer RSS | Built-in unit & SHA-256 check | Best fit |
 | --- | --- | ---: | ---: | ---: | --- | --- |
@@ -183,6 +184,15 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 
 The second command exercises the 8 MiB memory limit. The third streams a million rows and checks the 256 MiB file limit with a sparse file. The fourth connects two processes with a pipe and checks that each stays below 8 MiB of traced Python allocations after imports. The three resource checks report peak process RSS in bytes on macOS and KiB on Linux. The payload budget excludes interpreter and allocation overhead.
 
+## Verification & assurance
+
+AgentBuf keeps all verification tooling isolated under [`verification/`](verification/README.md) with zero runtime or packaging dependencies added to `agentbuf` or `agentbuf-native`. Assurance combines four distinct layers (see [verification/README.md](verification/README.md) and [verification/README.zh-CN.md](verification/README.zh-CN.md) for the full matrix and reproduction commands):
+
+- **Scoped Z3 model proofs (`verification/formal_proofs.py`)**: proves mathematical and state-machine invariants (`1..256` column offsets `<= 2040` and `stride <= 2048`, byte-budget floor division and `u64` non-wraparound, `1 MiB` chunk alignment, C++23 `PY_SSIZE_T_MAX` capacity/iterator bounds, IEEE 754 `binary64` bitmask equivalence and subnormal/`-0.0` preservation, two's complement `b/h/i/q` ranges, 9-step fail-closed precedence, and POSIX publish/commit durability), backed by 8 anti-vacuous negative mutation checks and live model-to-code conformance.
+- **Hypothesis differential & property testing (`verification/test_properties.py`)**: tests randomized schemas, mixed row streams, `NATIVE_THRESHOLD` (`16,384`) boundaries, all 6 `_NATIVE_EXPORTS` symbols, pure-vs-native parity, strict compliance with the 31-code closed `AgentBufError` registry, `Batch`/`mmap` close invalidation, and CPython refcount stability.
+- **ASan + UBSan & pure-C++23 fuzzing (`verification/run_sanitizers.py`, `verification/fuzz_native.cpp`)**: instruments `_native.cpp` with `-fsanitize=address,undefined` and executes `fuzz_native.cpp` directly against the shared production header [`_kernels.hpp`](native/src/agentbuf_native/_kernels.hpp).
+- **Out-of-scope trust boundaries**: Z3 proves mathematical models of protocol invariants rather than mechanized whole-program equivalence of CPython or compiled machine code; OS kernel/POSIX filesystem semantics, hardware/FPU integrity, CPython runtime correctness, sender authentication, and concurrent external mutation while a `Batch` is open remain trusted outside the verification boundary.
+
 ## Performance
 
 The [AGBUF001 cross-format benchmarks](benchmarks/reports/agbuf001-cross-format/README.md) ran the updated `binary.py` and `handoff.py` suites on the canonical wire format and minimized TCB (Apple M4 Pro, CPython 3.14.3, 10 rounds per cell). On 100,000 small integers (pack, verify, and single-column sum), AgentBuf finished in **18.295 ms** (pure Python) and **9.489 ms** (auto native), compared with `38.864 ms` for `struct`, `40.124 ms` for Arrow IPC, `44.174 ms` for Protobuf, and `71.321 ms` for MessagePack. On the 1,000,000-row two-process file handoff, AgentBuf finished in **414.74 ms** (pure Python) and **310.47 ms** (auto native), compared with `660.95 ms` for Arrow IPC, `900.40 ms` for MessagePack, `1,067.96 ms` for JSON rows, and `1,624.11 ms` for JSON objects.
@@ -191,6 +201,7 @@ See [benchmarks/README.md](benchmarks/README.md) and the [AGBUF001 agent and sys
 
 - **Where `publish()` spends time (`auto` native vs. pure Python)**: On `100,000` `small` rows (`3.0667 ms` total), `auto` spends `49.5%` encoding (`1.5191 ms`), `17.9%` in SHA-256 (`0.5477 ms`), `11.4%` in `fchmod`+`fsync`+`close` (`0.3493 ms`), `10.9%` in `os.link`+`unlink` (`0.3347 ms`), and `6.1%` in write/flush (`0.1862 ms`), whereas pure Python spends `94.1%` in row encoding (`12.8851 ms` total). At `1,000,000` rows (`22.7650 ms`), encode (`67.6%`) and SHA-256 (`23.0%`) dominate (`fsync` `1.2%`, `link` `1.4%`); at `100` rows (`0.5218 ms`), POSIX metadata (`59.4%` link/unlink, `15.0%` fsync, `15.6%` write) dominates. On `100,000` `mixed` rows, C++23 `all_finite_doubles` cuts float checks from `3.0305 ms` to `0.0271 ms` (**112×**).
 - **Cold subprocess startup vs. resident workers (`auto`)**: Across `100–100,000`-row cold two-process file handoffs, Python startup, module import, and pipe framing account for `78.4%–98.0%` of wall time (`66.97–83.636 ms` vs. `1.098–13.905 ms` in persistent workers, **6.0×–61.0×** faster; `159.667 ms` vs. `88.659 ms` at `1,000,000` rows).
+- **Linux CI verification ([Run `50803247757`](benchmarks/reports/agbuf001-linux-ci/README.md), `Linux 7.0.0-1024-azure` x86_64, CPython 3.14.3)**: On `AMD EPYC 9V45`, `mincore` verified `0 / 4,151` 4-KiB pages cold (`48.998 ms` verify) vs. `4,151 / 4,151` warm (`8.545 ms`), 100k small ints finished in **`20.499 ms`** (pure) / **`6.453 ms`** (auto native) vs. `46.563–79.836 ms` for `struct`/Arrow/Protobuf/MessagePack, and the 1M-row file handoff finished in **`636.75 ms`** (pure) / **`408.81 ms`** (auto native, `6.597 ms` `mmap` column sum) vs. `1,147.19–2,373.74 ms` for MessagePack/Arrow/JSON. On `Intel Xeon 6973P-C`, Azure virtual-disk `fsync` accounts for `70.1%`–`76.6%` of large `publish()` latency and `82.91 ms` cold Python import leaves resident workers **14.7×–238.5×** faster at `100–100,000` rows.
 
 Use `column` or `scan` for bounded memory; contiguous slices and `to_list` unpack directly into a list and allocate all selected rows.
 

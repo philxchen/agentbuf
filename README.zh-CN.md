@@ -6,7 +6,7 @@
 
 **开发版 `0.1.0rc2.dev0` · Python 3.11–3.15 · macOS 与 Linux · 纯标准库 wheel（`agentbuf`）+ 可选 C++23 原生加速（`agentbuf-native`）**
 
-[规范线协议与固定向量（AGBUF001）](PROTOCOL.md) · [AGBUF001 跨格式基准](benchmarks/reports/agbuf001-cross-format/README.zh-CN.md) · [Agent 与系统消融报告](benchmarks/reports/agbuf001-ablation/README.zh-CN.md) · [性能基准总览](benchmarks/README.zh-CN.md) · [双进程示例](examples/) · [开源许可证（Apache-2.0）](LICENSE) · [GitHub 仓库](https://github.com/philxchen/agentbuf) · [问题反馈](https://github.com/philxchen/agentbuf/issues)
+[规范线协议与固定向量（AGBUF001）](PROTOCOL.md) · [AGBUF001 跨格式基准](benchmarks/reports/agbuf001-cross-format/README.zh-CN.md) · [Agent 与系统消融报告](benchmarks/reports/agbuf001-ablation/README.zh-CN.md) · [Linux CI 基准报告](benchmarks/reports/agbuf001-linux-ci/README.zh-CN.md) · [性能基准总览](benchmarks/README.zh-CN.md) · [双进程示例](examples/) · [开源许可证（Apache-2.0）](LICENSE) · [GitHub 仓库](https://github.com/philxchen/agentbuf) · [问题反馈](https://github.com/philxchen/agentbuf/issues)
 
 ---
 
@@ -21,6 +21,7 @@
 - [API 速查](#api-速查)
 - [限制、适用范围与非目标](#限制适用范围与非目标)
 - [运行测试](#运行测试)
+- [验证与安全保障](#验证与安全保障)
 - [性能](#性能)
 - [常见问题（FAQ）](#常见问题faq)
 - [许可证](#许可证)
@@ -120,7 +121,7 @@ PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --r
 
 ## 与 JSON、MessagePack、Protobuf、Arrow IPC 对比
 
-下表汇总了基于 4 列整数计时样本的最新实测对比（Apple M4 Pro、CPython 3.14.3、未压缩数据、开启完整验收检查，基于规范线协议 `AGBUF001` 与 5 键 `version: 1` 引用），完整条件见 [AGBUF001 跨格式报告](benchmarks/reports/agbuf001-cross-format/README.zh-CN.md) 与 [性能基准总览](benchmarks/README.zh-CN.md)。
+下表汇总了基于 4 列整数计时样本的最新实测对比（Apple M4 Pro、CPython 3.14.3、未压缩数据、开启完整验收检查，基于规范线协议 `AGBUF001` 与 5 键 `version: 1` 引用），完整条件见 [AGBUF001 跨格式报告](benchmarks/reports/agbuf001-cross-format/README.zh-CN.md)、[Linux CI 基准报告](benchmarks/reports/agbuf001-linux-ci/README.zh-CN.md) 与 [性能基准总览](benchmarks/README.zh-CN.md)（Linux CI `AMD EPYC 9V45` 下自动原生 10 万行小整数为 `6.453 ms`，100 万行交接为 `408.81 ms`）。
 
 | 格式 | 运行时依赖 | 100 万行文件 / 引用体积 | 100 万行双进程中位耗时 | 消费者峰值 RSS | 内置单位与 SHA-256 验收 | 适用场景 |
 | --- | --- | ---: | ---: | ---: | --- | --- |
@@ -183,6 +184,15 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 
 第二条命令验证 8 MiB 内存边界，第三条命令流式发布百万行数据，再用稀疏文件验证 256 MiB 读取边界。第四条命令用管道连接两个进程，检查各自导入模块后由 `tracemalloc` 跟踪的 Python 分配峰值是否低于 8 MiB。三项资源检查均报告进程峰值 RSS。macOS 的单位为字节，Linux 的单位为 KiB。批次大小预算不包含解释器和内存分配开销。
 
+## 验证与安全保障
+
+AgentBuf 将全部验证工具链隔离在 [`verification/`](verification/README.zh-CN.md) 目录中，不向 `agentbuf` 或 `agentbuf-native` 引入任何运行时或打包依赖。完整性质映射与复现命令见 [verification/README.zh-CN.md](verification/README.zh-CN.md)（[English](verification/README.md)）：
+
+- **受限作用域 Z3 模型证明（`verification/formal_proofs.py`）**：证明协议算术与状态机模型不变量（`1..256` 列偏移 `<= 2040` 与 `stride <= 2048`、字节预算下界与 `u64` 无回绕、`1 MiB` 分块对齐、C++23 `PY_SSIZE_T_MAX` 扩容与迭代器边界、IEEE 754 `binary64` 位掩码等价性与 `-0.0`/次正规数保留、`b/h/i/q` 有符号整数域、9 步失败闭合校验优先级及 POSIX 硬链接原子提交/清理边界），并配备 8 组反空洞负向变异检验与模型到代码一致性核验。
+- **Hypothesis 性质与差分测试（`verification/test_properties.py`）**：覆盖随机 Schema、混合行流、`NATIVE_THRESHOLD`（`16,384`）阈值边界、全部 6 个 `_NATIVE_EXPORTS` 符号、纯 Python 与原生逐字节等价性、31 个封闭 `AgentBufError` 错误码强制检查、`Batch`/`mmap` 关闭失效与 CPython 引用计数稳定性。
+- **ASan + UBSan 与纯 C++23 模糊测试（`verification/run_sanitizers.py`、`verification/fuzz_native.cpp`）**：以 `-fsanitize=address,undefined` 编译测试 `_native.cpp`，并通过与 `_native.cpp` 共用的生产头文件 [`_kernels.hpp`](native/src/agentbuf_native/_kernels.hpp) 运行 `fuzz_native.cpp`。
+- **范围外信任边界**：Z3 证明针对协议数学与状态机模型，而非 CPython 解释器或编译器机器码的机械化全程序证明；OS 内核与 POSIX 文件系统语义、硬件/FPU 本身可靠性、CPython 运行时正确性、发送方身份鉴权及批次打开期间的外部并发文件篡改位于验证边界之外。
+
 ## 性能
 
 [AGBUF001 跨格式基准](benchmarks/reports/agbuf001-cross-format/README.zh-CN.md)基于固化后的规范线协议与最小 TCB 跑完了完整 `binary.py` 与 `handoff.py` 矩阵（Apple M4 Pro、CPython 3.14.3，每组 10 轮）。在 10 万行小整数内存测试（打包、验收与单列求和）中，AgentBuf 纯 Python 耗时 **18.295 ms**、自动原生耗时 **9.489 ms**，快于 `struct`（`38.864 ms`）、Arrow IPC（`40.124 ms`）、Protobuf（`44.174 ms`）和 MessagePack（`71.321 ms`）；在 100 万行双进程文件交接中，AgentBuf 端到端耗时 **414.74 ms**（纯 Python）与 **310.47 ms**（自动原生），快于 Arrow IPC（`660.95 ms`）、MessagePack（`900.40 ms`）、JSON 行数组（`1,067.96 ms`）与 JSON 对象数组（`1,624.11 ms`）。
@@ -191,6 +201,7 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 
 - **`publish()` 耗时构成（`auto` 原生 vs. 纯 Python）**：10 万行 `small`（`auto`，`3.0667 ms`）中行编码占 `49.5%`（`1.5191 ms`）、SHA-256 占 `17.9%`（`0.5477 ms`）、`fchmod`+`fsync`+`close` 占 `11.4%`（`0.3493 ms`）、`os.link`+`unlink` 占 `10.9%`（`0.3347 ms`）、写入刷新占 `6.1%`（`0.1862 ms`），而纯 Python 下行编码占比达 `94.1%`（总计 `12.8851 ms`）；100 万行（`auto`，`22.7650 ms`）下编码（`67.6%`）与 SHA-256（`23.0%`）占主体（`fsync` `1.2%`、`link` `1.4%`）；100 行小文件（`0.5218 ms`）则由 POSIX 元数据（`59.4%` 硬链接 + `15.0%` `fsync` + `15.6%` 写入）主导。10 万行 `mixed` 下 C++23 `all_finite_doubles` 将浮点校验从 `3.0305 ms` 降至 `0.0271 ms`（**112×**）。
 - **冷启动子进程 vs. 常驻进程（`auto`）**：在 `100–100,000` 行双进程冷启动文件交接中，Python 启动、模块导入与管道帧占端到端总耗时的 `78.4%–98.0%`（`66.97–83.636 ms` vs. 常驻进程 `1.098–13.905 ms`，提速 **6.0×–61.0×**；100 万行 `159.667 ms` vs. `88.659 ms`）。
+- **Linux CI 实测归档（[Run `50803247757`](benchmarks/reports/agbuf001-linux-ci/README.zh-CN.md)，`Linux 7.0.0-1024-azure` x86_64、CPython 3.14.3）**：在 `AMD EPYC 9V45` 上，`mincore` 实测冷读 `0 / 4,151` 个 4-KiB 页驻留（验收 `48.998 ms`）、热读 `4,151 / 4,151` 页驻留（验收 `8.545 ms`）；10 万行小整数内存耗时 **`20.499 ms`**（纯 Python）/ **`6.453 ms`**（自动原生），快于 `struct`/Arrow/Protobuf/MessagePack（`46.563–79.836 ms`）；100 万行文件交接耗时 **`636.75 ms`**（纯 Python）/ **`408.81 ms`**（自动原生，其中 `mmap` 单列扫描 `6.597 ms`），快于 MessagePack/Arrow/JSON（`1,147.19–2,373.74 ms`）。在 `Intel Xeon 6973P-C` 上，Azure 虚拟盘 `fsync` 占大批量 `publish()` 的 `70.1%`–`76.6%`，且 `82.91 ms` 冷启动导入使常驻进程在 `100–100,000` 行快 **14.7×–238.5×**。
 
 需要控制内存时使用 `column` 或 `scan`；连续切片和 `to_list` 直接解包为列表，会一次性分配所选的全部行。
 

@@ -1,0 +1,173 @@
+{
+  "host_stat": {
+    "cpu_count": 2,
+    "loadavg_after": [
+      0.94970703125,
+      0.349609375,
+      0.1259765625
+    ],
+    "steal_supported": true,
+    "steal_ticks": 0,
+    "total_ticks": 5401,
+    "steal_pct": 0.0,
+    "wall_s": 27.093
+  },
+  "wheel": {
+    "cpu": "AMD EPYC 9V45 96-Core Processor",
+    "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+    "python": "3.14.3",
+    "entries": [
+      {
+        "mode": "small",
+        "metric": "pack_ms",
+        "first_ms": 0.1391,
+        "repeat_ms": 0.1572,
+        "drift_pct": 12.23,
+        "pooled_median_ms": 0.1502,
+        "pooled_iqr_pct": 11.66,
+        "pooled_p90_ms": 0.1857
+      },
+      {
+        "mode": "small",
+        "metric": "verify_ms",
+        "first_ms": 0.0747,
+        "repeat_ms": 0.077,
+        "drift_pct": 2.92,
+        "pooled_median_ms": 0.0751,
+        "pooled_iqr_pct": 15.9,
+        "pooled_p90_ms": 0.102
+      },
+      {
+        "mode": "small",
+        "metric": "sum_ms",
+        "first_ms": 0.0241,
+        "repeat_ms": 0.0263,
+        "drift_pct": 8.46,
+        "pooled_median_ms": 0.0243,
+        "pooled_iqr_pct": 9.73,
+        "pooled_p90_ms": 0.0408
+      },
+      {
+        "mode": "small",
+        "metric": "expand_ms",
+        "first_ms": 0.0098,
+        "repeat_ms": 0.0105,
+        "drift_pct": 6.23,
+        "pooled_median_ms": 0.0102,
+        "pooled_iqr_pct": 7.0,
+        "pooled_p90_ms": 0.0108
+      },
+      {
+        "mode": "limit",
+        "metric": "pack_ms",
+        "first_ms": 116.219,
+        "repeat_ms": 113.465,
+        "drift_pct": -2.4,
+        "pooled_median_ms": 115.2525,
+        "pooled_iqr_pct": 3.68,
+        "pooled_p90_ms": 119.9155
+      },
+      {
+        "mode": "limit",
+        "metric": "verify_ms",
+        "first_ms": 4.0756,
+        "repeat_ms": 4.2165,
+        "drift_pct": 3.4,
+        "pooled_median_ms": 4.1374,
+        "pooled_iqr_pct": 2.82,
+        "pooled_p90_ms": 4.2233
+      },
+      {
+        "mode": "limit",
+        "metric": "sum_ms",
+        "first_ms": 18.2005,
+        "repeat_ms": 18.7049,
+        "drift_pct": 2.73,
+        "pooled_median_ms": 18.4523,
+        "pooled_iqr_pct": 2.23,
+        "pooled_p90_ms": 18.9014
+      },
+      {
+        "mode": "limit",
+        "metric": "expand_ms",
+        "first_ms": 50.0279,
+        "repeat_ms": 51.0902,
+        "drift_pct": 2.1,
+        "pooled_median_ms": 50.9771,
+        "pooled_iqr_pct": 4.08,
+        "pooled_p90_ms": 51.934
+      },
+      {
+        "mode": "file",
+        "metric": "pack_ms",
+        "first_ms": 345.7764,
+        "repeat_ms": 361.2146,
+        "drift_pct": 4.37,
+        "pooled_median_ms": 347.4097,
+        "pooled_iqr_pct": 5.89,
+        "pooled_p90_ms": 386.509
+      },
+      {
+        "mode": "cold",
+        "metric": "verify_ms",
+        "first_ms": 49.0613,
+        "repeat_ms": 48.9345,
+        "drift_pct": -0.26,
+        "pooled_median_ms": 48.9979,
+        "pooled_iqr_pct": 3.7,
+        "pooled_p90_ms": 105.9846
+      },
+      {
+        "mode": "cold",
+        "metric": "sum_ms",
+        "first_ms": 37.412,
+        "repeat_ms": 38.0,
+        "drift_pct": 1.56,
+        "pooled_median_ms": 37.6965,
+        "pooled_iqr_pct": 2.4,
+        "pooled_p90_ms": 38.3549
+      },
+      {
+        "mode": "cold",
+        "metric": "expand_ms",
+        "first_ms": 99.631,
+        "repeat_ms": 101.0299,
+        "drift_pct": 1.39,
+        "pooled_median_ms": 100.231,
+        "pooled_iqr_pct": 2.14,
+        "pooled_p90_ms": 103.8708
+      },
+      {
+        "mode": "warm",
+        "metric": "verify_ms",
+        "first_ms": 8.4066,
+        "repeat_ms": 8.6137,
+        "drift_pct": 2.43,
+        "pooled_median_ms": 8.5453,
+        "pooled_iqr_pct": 3.03,
+        "pooled_p90_ms": 8.7963
+      },
+      {
+        "mode": "warm",
+        "metric": "sum_ms",
+        "first_ms": 36.7328,
+        "repeat_ms": 37.5094,
+        "drift_pct": 2.09,
+        "pooled_median_ms": 37.2943,
+        "pooled_iqr_pct": 2.58,
+        "pooled_p90_ms": 37.877
+      },
+      {
+        "mode": "warm",
+        "metric": "expand_ms",
+        "first_ms": 98.3074,
+        "repeat_ms": 101.5215,
+        "drift_pct": 3.22,
+        "pooled_median_ms": 100.6612,
+        "pooled_iqr_pct": 2.83,
+        "pooled_p90_ms": 101.7309
+      }
+    ]
+  },
+  "warnings": []
+}

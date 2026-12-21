@@ -1,0 +1,10 @@
+{
+  "started_utc": "2026-12-21T12:44:17.347763+00:00",
+  "cpu": "AMD EPYC 9V45 96-Core Processor",
+  "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+  "python": "3.14.3",
+  "agentbuf": "0.1.0rc2.dev0",
+  "page_B": 4096,
+  "wheel_sha256": "feac72d4e56acf99b0c3d985dcffb42614f3119267373c28422e03883dfb83f4",
+  "script_sha256": "7b83ec12ab8afd0949350c99dcf19de01f96a335c065936b04c8f75aa25e9057"
+}

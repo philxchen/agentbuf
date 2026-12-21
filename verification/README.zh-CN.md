@@ -1,0 +1,67 @@
+# AgentBuf 验证与安全保障套件
+
+[English](README.md) · 简体中文
+
+本目录将 AgentBuf 的验证工具链（`z3-solver`、`hypothesis`、ASan/UBSan 扩展插桩测试与纯 C++23 fuzz 目标）与运行时包完全隔离。`agentbuf` 与 `agentbuf-native` 均不依赖 `verification/` 中的任何内容，两个 wheel 包也绝不包含 `verification/` 中的任何文件。
+
+## 分层保障边界（严格区分）
+
+1. **受限作用域形式化模型证明（`verification/formal_proofs.py`，Z3 SMT）**
+   - 通过对安全性质取反后求解 `UNSAT`，证明精确整数算术、64 位位向量、IEEE 754 `FPSort(11, 53)` 及状态机迁移模型上的核心协议不变量。
+   - 内置 **8 组反空洞负向变异自检**，刻意破坏协议常量、IEEE 掩码、分块对齐、增长守卫、校验优先级与提交后回滚约束，断言 Z3 必须返回 `SAT` 并输出具体反例。
+   - 包含 **模型到代码一致性检查**，从 Z3 提取边界见证并在真实运行的纯 Python `agentbuf` 与 `agentbuf-native` 上核验输出。
+2. **基于性质的测试与差分对比（`verification/test_properties.py`，Hypothesis）**
+   - 随机生成合法与对抗 Schema（`1..256` 列、Unicode 标识符及特殊单位）、混合行迭代器（`tuple`、`list`、生成器、自定义可迭代对象）、`NATIVE_THRESHOLD`（`16,384`）边界、全部 6 个 `_NATIVE_EXPORTS` 符号以及畸形 JSON/二进制/路径输入。
+   - 强制断言纯 Python 与 C++23 原生扩展逐字节与异常完全等价、所有协议失败均落在 [PROTOCOL.md](../PROTOCOL.md) 规定的 31 个封闭 `AgentBufError` 错误码表内，并检查 `Batch` 关闭后迭代器立即失效、`mmap` 干净释放及 CPython 引用计数稳定。
+3. **内存安全消毒器与 C++23 模糊测试（`verification/fuzz_native.cpp`、`verification/run_sanitizers.py`）**
+   - `verification/fuzz_native.cpp` 直接 `#include` 与 `_native.cpp` 共用的生产头文件 [`native/src/agentbuf_native/_kernels.hpp`](../native/src/agentbuf_native/_kernels.hpp)（单一事实源，零拷贝逻辑）。
+   - `verification/run_sanitizers.py` 在临时虚拟环境中启用 ASan + UBSan（`-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer`）编译 `_native.cpp`，运行原生包测试、差分/调度测试及压力边界测试，并编译运行 `fuzz_native.cpp`（工具链提供 `libFuzzer` 时执行 `-fsanitize=fuzzer,address,undefined`，并始终执行确定性 ASan+UBSan 语料与变异测试器）。
+4. **确定性标准库与资源边界回归测试（`tests/`、`native/tests/`、`scripts/check_release.py`）**
+   - 覆盖固定协议向量、POSIX 符号链接/FIFO/套接字/硬链接竞争、8 MiB / 256 MiB / `tracemalloc` 资源边界检查及外部干净环境 wheel 审计。
+
+## 协议性质与保障层映射表
+
+| `PROTOCOL.md` 安全/正确性性质 | Z3 模型证明 | Hypothesis 性质 | ASan+UBSan / C++ Fuzz | 确定性标准库测试 |
+| --- | --- | --- | --- | --- |
+| Schema 宽度 `1..256`、`uint16_t` 偏移（`<= 2040`）、`stride <= 2048` | `T1.1`、`MUT1` | `test_differential_*` | `fuzz_native.cpp`（`compute_stride`、`validate_*`） | `tests/test_codec.py`、`native/tests/test_agentbuf_native.py` |
+| 字节预算精确性与 `u64` 无回绕溢出 | `T1.2a`、`T1.2b`、`MUT2` | `test_differential_*` | `fuzz_native.cpp`（`init_batch_capacity`） | `tests/test_codec.py`、`tests/check_memory_limit.py`、`tests/check_storage_limit.py` |
+| `1 MiB` 分块校验对齐（`chunk_size % stride == 0`）与 `ScanIter` `128 KiB` 上限 | `T1.3`、`T1.5`、`MUT3` | `test_native_threshold_boundary_parity` | `fuzz_native.cpp`（`scan_target_rows`）、`run_sanitizers.py` | `tests/test_reference.py`、`native/tests/test_agentbuf_native.py` |
+| C++23 扩容、指针与截断缓冲区边界（`PY_SSIZE_T_MAX`） | `T1.4a`、`T1.4b`、`T1.5`、`MUT4`、`MUT5` | `test_native_threshold_boundary_parity` | `run_sanitizers.py` + `fuzz_native.cpp` | `native/tests/test_agentbuf_native.py` |
+| IEEE 754 `binary64` 位掩码等价性、`-0.0` 与次正规数（`5e-324`）保留 | `T2.1`、`MUT6` | `test_differential_*`、`test_adversarial_buffer_*` | `fuzz_native.cpp` + `test_rejects_flush_on_import` | `tests/test_codec.py`、`native/tests/test_agentbuf_native.py` |
+| 有符号补码整数域（`b`/`h`/`i`/`q`）与严格类型隔离 | `T2.2` | `test_differential_*` | `fuzz_native.cpp`（`put_int`） | `tests/test_codec.py`、`native/tests/test_agentbuf_native.py` |
+| 9 步失败闭合校验优先级（`header > digest > nonfinite_double`） | `T3.1`、`MUT7`、`M2C` | `test_adversarial_*` | `run_sanitizers.py`（`test_differential`） | `tests/test_reference.py`、`tests/test_handoff.py` |
+| 31 个封闭 `AgentBufError` 错误码与严格 JSON 解析 | `T3.1`、`M2C` | `test_adversarial_parse_ref_*`、`test_adversarial_buffer_*` | `run_sanitizers.py` | `tests/test_reference.py`（`test_error_contract`） |
+| 纯 Python 与 C++23 在全部 6 个 `_NATIVE_EXPORTS` 上的逐字节等价 | `M2C` | `test_differential_*`、`test_all_six_native_exports_exercised` | `run_sanitizers.py` | `tests/test_dispatch.py`、`tests/test_differential.py`、`native/tests/` |
+| POSIX 路径隔离、提交前清理、`FileExistsError` 与 `PublishCommittedError` 持久性 | `T3.2`、`MUT8`、`M2C` | `test_adversarial_buffer_and_path_*` | —（纯 Python POSIX 层） | `tests/test_storage.py` |
+| `Batch` 关闭失效、`mmap` 释放与 CPython 引用计数稳定性 | — | `test_batch_lifecycle_*`、`test_native_refcount_stability` | `run_sanitizers.py` | `tests/test_batch.py`、`native/tests/test_agentbuf_native.py` |
+| 零第三方运行时依赖与零 `verification/` 打包污染 | — | — | — | `scripts/check_release.py`、CI wheel 审计 |
+
+## 信任假设与范围外边界
+
+- **Z3 证明与不证明的内容**：`formal_proofs.py` 证明的是协议算术、IEEE 754 `binary64` 位掩码、9 步校验优先级与 POSIX 发布/提交状态机模型；它**不是**对 CPython 解释器、标准库或 C++ 编译器生成机器码的全程序机械化证明。
+- **Hypothesis、ASan/UBSan 与模糊测试的定位**：它们在有限预算与样本空间内提供高覆盖率的经验差分测试与运行时内存/未定义行为检测，并不等同于穷尽所有输入的形式化证明。
+- **范围外信任假设**：
+  - 操作系统内核、虚拟内存（`mmap`）与 POSIX 文件系统语义（`O_NOFOLLOW`、`O_DIRECTORY`、`os.link`、`fsync`）。
+  - 硬件、内存及 CPU IEEE 754 浮点单元本身的正确性（除严格编译选项和 `PyInit__native` 导入时次正规数检测外）。
+  - CPython 运行时、Python 标准库（`json`、`hashlib`、`struct`）及 C++ 工具链的正确性。
+  - 发送方身份鉴权与密钥分发：SHA-256 仅相对于可信 `Reference` 检测数据篡改；若攻击者可同时替换引用与载荷，必须在带外完成来源认证。
+  - 打开期间的并发外部文件篡改：在所有消费者 `Batch` 关闭前，调用方须保持已发布文件不可变。
+
+## 复现命令
+
+在仓库根目录使用 [uv](https://docs.astral.sh/uv/) 运行：
+
+```sh
+# 1. Z3 形式化证明、8 组反空洞负向变异与模型到代码一致性核验
+uv run --script verification/formal_proofs.py --require-native
+
+# 2. Hypothesis 基于性质的差分测试与封闭错误码检验
+uv run --script verification/test_properties.py --examples 200 --require-native
+
+# 3. ASan + UBSan 插桩 _native 扩展测试与 C++23 核模糊测试
+uv run --no-project python -B verification/run_sanitizers.py --fuzz-iters 50000
+
+# 4. 核心标准库回归与仓库外干净环境 wheel 验收
+PYTHONPATH=src uv --no-cache run --no-project python -B -m unittest discover -s tests -v
+uv --no-cache run --no-project python -B scripts/check_release.py
+```

@@ -136,6 +136,8 @@ class Batch:
                     raise ValueError("batch is closed")
                 yield row
             pos = stop
+        if not open_flag[0]:
+            raise ValueError("batch is closed")
 
     def _column_py(
         self, decoder: Struct, start_byte: int, stride: int, count: int
@@ -158,6 +160,8 @@ class Batch:
                     raise ValueError("batch is closed")
                 yield value
             pos = stop
+        if not open_flag[0]:
+            raise ValueError("batch is closed")
 
     def _unpack(self, decoder: Struct, offsets: range) -> list[tuple]:
         if offsets.step != self._layout.row.size:
