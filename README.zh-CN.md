@@ -6,7 +6,7 @@
 
 **M5.2 · 开发版 `0.1.0rc2.dev0` · Python 3.11–3.15 · macOS 与 Linux · 纯标准库 wheel（`agentbuf`）+ 可选 C++23 原生加速（`agentbuf-native`）**
 
-[二进制协议与固定向量](PROTOCOL.md) · [M5.2 性能与三层调度基准](benchmarks/reports/m5.2/README.zh-CN.md) · [双进程示例](examples/) · [GitHub 仓库](https://github.com/philxchen/agentbuf) · [问题反馈](https://github.com/philxchen/agentbuf/issues)
+[二进制协议与固定向量](PROTOCOL.md) · [M5.2 调度基准](benchmarks/reports/m5.2/README.zh-CN.md) · [M5.2 跨格式基准](benchmarks/reports/m5.2-cross-format/README.zh-CN.md) · [双进程示例](examples/) · [GitHub 仓库](https://github.com/philxchen/agentbuf) · [问题反馈](https://github.com/philxchen/agentbuf/issues)
 
 ---
 
@@ -119,16 +119,16 @@ PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --r
 
 ## 与 JSON、MessagePack、Protobuf、Arrow IPC 对比
 
-下表汇总了基于 4 列整数计时样本（Apple M4 Pro、CPython 3.14.3、未压缩数据、开启完整验收检查）的实测差异与定位边界，完整条件见 [M3 双进程基准](benchmarks/reports/m3/README.md)、[M1/M2.1 内存基准](benchmarks/README.md)与 [M5.2 调度基准](benchmarks/reports/m5.2/README.zh-CN.md)。
+下表汇总了基于 4 列整数计时样本（Apple M4 Pro、CPython 3.14.3、未压缩数据、开启完整验收检查）的实测差异与定位边界，完整条件见 [M5.2 跨格式基准](benchmarks/reports/m5.2-cross-format/README.zh-CN.md)、[M5.2 调度基准](benchmarks/reports/m5.2/README.zh-CN.md)、[M3 双进程基准](benchmarks/reports/m3/README.md)与 [M1/M2.1 内存基准](benchmarks/README.md)。
 
 | 格式 | 运行时依赖 | 100 万行文件 / 引用体积 | 100 万行双进程中位耗时 | 消费者峰值 RSS | 内置单位与 SHA-256 验收 | 适用场景 |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| **AgentBuf（`ISRROW01`）** | Python 标准库（可选 C++23 扩展） | 17,000,095 B / 264 B | 492.14 ms（M3 纯 Python）；274.05 ms（M5.2 自动） | 41.4 MiB | 是（`schema_mismatch`、`digest_mismatch`、浮点有限性） | 零依赖 Python 工具与 AI Agent 定长数值表安全交接 |
-| **JSON 行数组** | Python 标准库 | 22,670,001 B / 265 B | 1,033.63 ms | 235.3 MiB | 需自行封装校验 | 极小批次（`<= 100` 行）、文本与嵌套结构 |
-| **JSON 对象数组** | Python 标准库 | 51,670,001 B / 268 B | 1,613.62 ms | 383.0 MiB | 需自行封装校验 | 小规模自描述记录或人工排查 |
-| **MessagePack** | 第三方包 | 11,848,005 B / 263 B | 856.68 ms | 195.7 MiB | 需自行封装校验 | 100–10,000 行通用紧凑二进制数据 |
-| **Protobuf** | 第三方包 + 代码生成 | 961,616 B + 236 B（10 万小整数）；2,000,253 B 合计（10 万 64 位大整数） | — | 85.3 MiB（10 万内存） | 需自行封装校验 | 跨语言 RPC、可变长 varint 与可选字段演进 |
-| **Apache Arrow IPC** | 第三方原生包（`pyarrow`） | 17,035,712 B / 261 B | 557.83 ms | 78.2 MiB | 需自行封装校验 | 原生列式向量计算（两列原生求和 0.18–0.20 ms，高于进程启动开销） |
+| **AgentBuf（`ISRROW01`）** | Python 标准库（可选 C++23 扩展） | 17,000,095 B / 264 B | 407.42 ms（纯 Python）；304.87 ms（自动原生） | 43.3–43.4 MiB | 是（`schema_mismatch`、`digest_mismatch`、浮点有限性） | 零依赖 Python 工具与 AI Agent 定长数值表安全交接 |
+| **JSON 行数组** | Python 标准库 | 22,670,001 B / 265 B | 1,049.45 ms | 235.2 MiB | 需自行封装校验 | 极小批次（`<= 100` 行）、文本与嵌套结构 |
+| **JSON 对象数组** | Python 标准库 | 51,670,001 B / 268 B | 1,612.36 ms | 382.9 MiB | 需自行封装校验 | 小规模自描述记录或人工排查 |
+| **MessagePack** | 第三方包 | 11,848,005 B / 263 B | 874.12 ms | 196.5 MiB | 需自行封装校验 | 100–10,000 行通用紧凑二进制数据 |
+| **Protobuf** | 第三方包 + 代码生成 | 961,616 B + 236 B（10 万小整数）；2,000,253 B 合计（10 万 64 位大整数，M1/M2.1） | — | 85.2 MiB（10 万内存） | 需自行封装校验 | 跨语言 RPC、可变长 varint 与可选字段演进 |
+| **Apache Arrow IPC** | 第三方原生包（`pyarrow`） | 17,035,712 B / 261 B | 647.18 ms | 84.2 MiB | 需自行封装校验 | 原生列式向量计算（单/双列原生求和 0.178–0.197 ms，高于进程启动开销） |
 
 如果数据只有几十行或以文本结论为主，直接使用 JSON 即可；如果上下游已经在用 Arrow 或 NumPy 向量化内核，直接使用 Arrow IPC 更合适。AgentBuf 填补的是两者之间的空白：无需安装第三方依赖，即可在工具和 Agent 之间低内存、强校验地交接定长数值表。
 
@@ -184,6 +184,8 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 
 ## 性能
 
+[M5.2 跨格式基准](benchmarks/reports/m5.2-cross-format/README.zh-CN.md)在 `0.1.0rc2.dev0`（Apple M4 Pro、CPython 3.14.3，每组 10 轮）重跑了完整 `binary.py` 与 `handoff.py` 矩阵。在 10 万行小整数内存测试（打包、验收与单列求和）中，AgentBuf 纯 Python 耗时 **15.301 ms**、自动原生耗时 **9.343 ms**，快于 `struct`（`38.015 ms`）、Arrow IPC（`38.624 ms`）、Protobuf（`42.670 ms`）和 MessagePack（`70.658 ms`）；在 100 万行双进程文件交接中，AgentBuf 端到端耗时 **407.42 ms**（纯 Python）与 **304.87 ms**（自动原生），快于 Arrow IPC（`647.18 ms`）、MessagePack（`874.12 ms`）、JSON 行数组（`1,049.45 ms`）与 JSON 对象数组（`1,612.36 ms`）。
+
 [M5.2 基准报告](benchmarks/reports/m5.2/README.zh-CN.md)在 Apple M4 Pro（CPython 3.14.3）上对比了 `ace3751` 基线与 M5.2 纯 Python、自动三层调度和常驻预加载表现。纯 Python 100 行生成器打包（`pack_rows` + `dump_ref`）在首调（`159.42 µs -> 66.94 µs`）、次调（`49.42 µs -> 22.62 µs`）与稳态（`33.72 µs -> 15.56 µs`）分别提速 **58.0%**、**54.2%** 和 **53.9%**；安装 `agentbuf-native` 后，十万行混合型打包分别降至 `4.187 ms`（自动，−85.9%）与 `3.337 ms`（常驻，−88.7%）。
 
 [M4.2 消融实验](benchmarks/reports/m4.2/README.md)逐个回退优化过的模块，测量每项改动的影响。需要控制内存时使用 `column` 或 `scan`。连续切片和 `to_list` 直接解包为列表，会一次性分配所选的全部行。
@@ -200,7 +202,7 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 
 ### 为什么不直接在工具或 Agent 之间传 JSON、CSV 或 `pickle`？
 
-JSON 和 CSV 没有内建的定长二进制边界、单位校验或 SHA-256 绑定，接收端解析 100 万行 JSON 数组时消费者峰值 RSS 高达 `235–383 MiB`（M3 基准中 AgentBuf 为 `41.4 MiB`）。`pickle` 在反序列化时会执行任意对象构造代码，不适合跨工具边界。AgentBuf 只在严格字段与范围校验后读取被动定长数值字节。
+JSON 和 CSV 没有内建的定长二进制边界、单位校验或 SHA-256 绑定，接收端解析 100 万行 JSON 数组时消费者峰值 RSS 高达 `235.2–382.9 MiB`（AgentBuf 为 `43.3–43.4 MiB`）。`pickle` 在反序列化时会执行任意对象构造代码，不适合跨工具边界。AgentBuf 只在严格字段与范围校验后读取被动定长数值字节。
 
 ### 如何表示缺失值或 NaN？
 
