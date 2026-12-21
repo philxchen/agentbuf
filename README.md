@@ -4,7 +4,7 @@ English · [简体中文](README.zh-CN.md)
 
 **Pass-by-reference IPC and binary table serialization for Python tools and AI agents.** A producer packs fixed-width numeric rows into canonical `AGBUF001` bytes (a fixed 40-byte header + contiguous little-endian rows, in memory or a hard-link-committed shared file) alongside a compact 5-key JSON `Reference`. The consumer verifies the schema, units, byte count, IEEE 754 float finiteness, and full SHA-256 digest before exposing a single row.
 
-**Development build `0.1.0rc2.dev0` · Python 3.11–3.15 · macOS and Linux · Zero-dependency standard-library wheel (`agentbuf`) + optional C++23 accelerator (`agentbuf-native`)**
+**v0.1.0 · Python 3.11–3.15 · macOS and Linux · Zero-dependency standard-library wheel (`agentbuf`) + optional C++23 accelerator (`agentbuf-native`)**
 
 [Canonical Wire Protocol (`AGBUF001`)](PROTOCOL.md) · [AGBUF001 Cross-Format Benchmarks](benchmarks/reports/agbuf001-cross-format/README.md) · [Agent & System Ablations](benchmarks/reports/agbuf001-ablation/README.md) · [Linux CI Benchmarks](benchmarks/reports/agbuf001-linux-ci/README.md) · [Benchmarks Overview](benchmarks/README.md) · [Two-Process Examples](examples/) · [License (Apache-2.0)](LICENSE) · [Repository](https://github.com/philxchen/agentbuf) · [Issues](https://github.com/philxchen/agentbuf/issues)
 
@@ -46,7 +46,7 @@ Run from a Git checkout using [uv](https://docs.astral.sh/uv/). The first comman
 ```sh
 uv run --no-project python -B scripts/check_release.py
 uv venv .venv
-uv pip install --no-index --no-deps dist/agentbuf-0.1.0rc2.dev0-py3-none-any.whl
+uv pip install --no-index --no-deps dist/agentbuf-0.1.0-py3-none-any.whl
 # Optional C++23 acceleration package:
 uv build --no-build-isolation --wheel --out-dir dist native
 uv pip install --no-index --no-deps dist/agentbuf_native-*.whl

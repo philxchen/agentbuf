@@ -4,7 +4,7 @@
 
 **零第三方依赖的 Python 定长数值表安全交接与二进制序列化库。** 生产者将定长数值记录打包为规范的 `AGBUF001` 字节（固定 40 字节头部 + 连续小端行数据，内存缓冲或硬链接提交的共享只读文件），只把一条紧凑的 5 键 JSON `Reference` 交给消费者；消费者独立核对字段名、类型、顺序、单位、字节长度、IEEE 754 有限性与全量 SHA-256 摘要后，才允许读取第一行数据。
 
-**开发版 `0.1.0rc2.dev0` · Python 3.11–3.15 · macOS 与 Linux · 纯标准库 wheel（`agentbuf`）+ 可选 C++23 原生加速（`agentbuf-native`）**
+**v0.1.0 · Python 3.11–3.15 · macOS 与 Linux · 纯标准库 wheel（`agentbuf`）+ 可选 C++23 原生加速（`agentbuf-native`）**
 
 [规范线协议与固定向量（AGBUF001）](PROTOCOL.md) · [AGBUF001 跨格式基准](benchmarks/reports/agbuf001-cross-format/README.zh-CN.md) · [Agent 与系统消融报告](benchmarks/reports/agbuf001-ablation/README.zh-CN.md) · [Linux CI 基准报告](benchmarks/reports/agbuf001-linux-ci/README.zh-CN.md) · [性能基准总览](benchmarks/README.zh-CN.md) · [双进程示例](examples/) · [开源许可证（Apache-2.0）](LICENSE) · [GitHub 仓库](https://github.com/philxchen/agentbuf) · [问题反馈](https://github.com/philxchen/agentbuf/issues)
 
@@ -46,7 +46,7 @@ AgentBuf 将**轻量的控制引用**与**定长二进制表本体**分离：
 ```sh
 uv run --no-project python -B scripts/check_release.py
 uv venv .venv
-uv pip install --no-index --no-deps dist/agentbuf-0.1.0rc2.dev0-py3-none-any.whl
+uv pip install --no-index --no-deps dist/agentbuf-0.1.0-py3-none-any.whl
 # 可选 C++23 原生加速包：
 uv build --no-build-isolation --wheel --out-dir dist native
 uv pip install --no-index --no-deps dist/agentbuf_native-*.whl
