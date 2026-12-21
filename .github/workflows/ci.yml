@@ -60,5 +60,8 @@ jobs:
           "$RUNNER_TEMP/native-venv/bin/python" -B -c "import sys, unittest; sys.path.insert(0, 'tests'); import agentbuf; assert agentbuf.preload(required=True); res = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover('tests')); sys.exit(0 if res.wasSuccessful() and not res.skipped else 1)"
           if [ "${{ runner.os }}" = "Linux" ] && command -v g++ >/dev/null 2>&1; then
             CXX=g++ uv build --python "$py_exe" --no-build-isolation --wheel --out-dir "$RUNNER_TEMP/gcc-wheels" native
-            CXX=g++ "$RUNNER_TEMP/native-venv/bin/python" -B -m unittest discover -s native/tests -v
+            uv venv --no-project --python "$py_exe" "$RUNNER_TEMP/gcc-venv"
+            uv pip install --python "$RUNNER_TEMP/gcc-venv/bin/python" --no-index --no-deps "$RUNNER_TEMP/wheels"/agentbuf-0.*.whl "$RUNNER_TEMP/gcc-wheels"/agentbuf_native-*.whl
+            CXX=g++ "$RUNNER_TEMP/gcc-venv/bin/python" -B -m unittest discover -s native/tests -v
+            "$RUNNER_TEMP/gcc-venv/bin/python" -B -c "import sys, unittest; sys.path.insert(0, 'tests'); import agentbuf; assert agentbuf.preload(required=True); res = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover('tests')); sys.exit(0 if res.wasSuccessful() and not res.skipped else 1)"
           fi
