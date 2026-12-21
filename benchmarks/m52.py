@@ -27,8 +27,8 @@ if mode == "resident":
     agentbuf.preload(required=True)
 
 SCHEMA = (("utc", "q", "unix_s"), ("count", "i", "items"), ("elapsed", "i", "ms"), ("ok", "b", "bool"))
-EXPECTED_BYTES = 1795
-EXPECTED_REF_BYTES = 231
+EXPECTED_BYTES = 1795 if mode == "baseline" else 1740
+EXPECTED_REF_BYTES = 231 if mode == "baseline" else 205
 
 
 def once():
@@ -77,7 +77,8 @@ t0 = perf_counter_ns()
 data, ref = agentbuf.pack_rows(SCHEMA, rows)
 wire = agentbuf.dump_ref(ref)
 t1 = perf_counter_ns()
-assert ref.rows == n and len(data) == 95 + n * 17 and len(wire) > 200
+expected_header = 95 if mode == "baseline" else 40
+assert ref.rows == n and len(data) == expected_header + n * 17 and len(wire) >= 200
 expected_native = mode == "resident" or (mode == "auto" and n > codec.NATIVE_THRESHOLD)
 assert ("agentbuf_native._native" in sys.modules) == expected_native
 print(t1 - t0)
@@ -99,20 +100,22 @@ if case in ("limit", "publish"):
     with tempfile.TemporaryDirectory() as d:
         os.chdir(d)
         if case == "limit":
-            n, expected_sum, expected_sha = release.CASES["limit"]
+            cases = release.LEGACY_CASES if mode == "baseline" else release.CASES
+            n, expected_sum, expected_sha = cases["limit"]
             rows = ((1700000000 + i, i % 1000, i % 500, i % 2) for i in range(n))
             t0 = perf_counter_ns()
             data, ref = agentbuf.pack_rows(release.SCHEMA, rows)
             wire = agentbuf.dump_ref(ref)
             t1 = perf_counter_ns()
-            assert ref.rows == n and ref.sha256 == expected_sha and len(wire) > 200
+            assert ref.rows == n and ref.sha256 == expected_sha and len(wire) >= 200
             with agentbuf.read_buffer(data, wire, expected_schema=release.SCHEMA) as batch:
                 t2 = perf_counter_ns()
                 total = sum(batch.column("elapsed"))
             assert total == expected_sum
             pack_ns, verify_ns = t1 - t0, t2 - t1
         else:
-            n, expected_sum, expected_sha = release.CASES["file"]
+            cases = release.LEGACY_CASES if mode == "baseline" else release.CASES
+            n, expected_sum, expected_sha = cases["file"]
             rows = ((1700000000 + i, i % 1000, i % 500, i % 2) for i in range(n))
             t0 = perf_counter_ns()
             ref = agentbuf.publish(".", "timing.bin", release.SCHEMA, rows)
@@ -355,7 +358,7 @@ def measure_handoff(venvs: dict[str, str], rounds: int, seed: int) -> dict:
         "rounds": rounds,
         "medians_ms": {m: statistics.median(s["total_ms"] for s in samples[m]) for m in MODES},
         "wire_B": samples["pure"][0]["wire_B"],
-        "payload_B": 17_000_095,
+        "payload_B": 17_000_040,
     }
 
 

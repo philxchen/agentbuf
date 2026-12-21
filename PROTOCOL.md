@@ -1,101 +1,162 @@
-# AgentBuf v0.1 protocol
+# AgentBuf Canonical Wire Protocol (v1 / AGBUF001)
 
-Reference version **1** identifies the JSON message. **ISRROW01** independently identifies the payload layout. The same payload can travel in a byte channel or live in a shared file. Both parties must agree on the schema and transport before reading a message.
+This document is the single canonical specification for the AgentBuf binary table layout (`AGBUF001`), the JSON `Reference` message (`version: 1`), the fail-closed verification state machine, and the closed error-code registry. Both parties must independently agree on `expected_schema` and the transport (`buffer` or `file`) before reading a payload.
 
-## Reference v1
+## 1. JSON Reference (`version: 1`)
 
-Send one UTF-8 JSON object. This file reference describes the first vector below.
+Send one strict UTF-8 JSON object without BOM (`\xef\xbb\xbf` or `\ufeff`). This file reference corresponds to conformance vector **A**:
 
 ```json
-{"ref_version":1,"format":"ISRROW01","path":"batches/demo.bin","schema":[["id","q","index"],["ms","i","ms"],["score","d","ratio"]],"rows":2,"nbytes":110,"sha256":"fcf4b97433fe0d7821b36cc12f432d5c673cbc040a65d86fe99f94126fc5ed18"}
+{"version":1,"path":"batches/demo.bin","schema":[["id","q","index"],["ms","i","ms"],["score","d","ratio"]],"rows":2,"sha256":"f36727a01378c6e16b41150ee4cb20948d63f28195296d2757113144c045865a"}
 ```
 
-| Field | Required value |
+For an in-memory buffer payload (`pack_rows` / `read_buffer`), `"path"` is `null`:
+
+```text
+{"version":1,"path":null,"schema":[["id","q","index"],["ms","i","ms"],["score","d","ratio"]],"rows":2,"sha256":"f36727a01378c6e16b41150ee4cb20948d63f28195296d2757113144c045865a"}
+```
+
+| Field | Canonical type & constraint |
 | --- | --- |
-| `ref_version` | JSON integer 1 |
-| `format` | Exact string `ISRROW01` |
-| `path` | Nonempty relative string for files. Omit entirely for buffers. Explicit null is invalid. |
-| `schema` | Ordered array of field triples, as defined below |
-| `rows` | Nonnegative JSON integer N, including zero |
-| `nbytes` | JSON integer equal to 12 + L + N × W |
-| `sha256` | Exactly 64 lowercase ASCII hex digits, SHA-256 of all payload bytes including the header |
+| `version` | Exact JSON integer `1` (reject booleans, floats, strings) |
+| `path` | `null` for buffer transport; non-empty relative POSIX path string for file transport |
+| `schema` | Ordered array of `1..256` field triples `[name, code, unit]` |
+| `rows` | Exact JSON integer `N` in `[0, 2^64 - 1]` |
+| `sha256` | Exactly 64 lowercase ASCII hex digits (`^[0-9a-f]{64}$`), SHA-256 of all `40 + N * W` payload bytes |
 
-Only these seven keys (six for a buffer) are valid. Integers exclude booleans and floating-point tokens. Reject duplicate keys anywhere after JSON escape decoding, nonstandard numeric constants, BOMs, invalid UTF-8 and extra objects. The writer uses compact JSON in the order shown. Reference whitespace and key order are insignificant on input.
+Only these exact five keys are valid. Key order and whitespace are insignificant on input; `dump_ref(ref)` emits compact UTF-8 JSON (`ensure_ascii=False, separators=(",", ":")`) in the key order above. Reject invalid UTF-8, BOMs, duplicate keys anywhere after JSON escape decoding, `NaN`/`Infinity`/`-Infinity`, extra objects or trailing bytes, and excessive nesting (`RecursionError`).
 
-Use `parse_ref(raw, max_ref_bytes=131072)` on external messages. The budget counts UTF-8 bytes before parsing. `dump_ref(ref)` returns bytes. Both readers accept an immutable `Reference` or raw JSON `str` or `bytes`. A dictionary loses evidence of duplicate keys and is rejected. The examples frame one message by EOF. Applications must supply their own framing for streams of messages.
+`parse_ref(raw, *, max_ref_bytes=131_072)` enforces the UTF-8 byte budget before parsing. Both `read_buffer` and `open_verified` accept an immutable `Reference` or raw JSON `str | bytes` (routing raw JSON through `parse_ref`), and reject plain `dict` inputs with `TypeError` because a Python `dict` discards duplicate-key evidence. Applications framing multiple messages over a stream must supply their own message framing.
 
-## ISRROW01
+## 2. Binary Row Layout (`AGBUF001`)
 
-All offsets and lengths count bytes. Integers are little-endian. Rows are contiguous in schema order without separators, padding or trailers.
+All integers and IEEE 754 doubles are little-endian. Rows are contiguous in schema order with zero separators, padding, or trailers. The binary header is fixed at **40 bytes**:
 
 | Offset | Length | Content |
 | ---: | ---: | --- |
-| 0 | 8 | ASCII `ISRROW01` |
-| 8 | 4 | Unsigned 32-bit length L of the encoded schema |
-| 12 | L | Canonical UTF-8 JSON schema |
-| 12 + L | N × W | N rows, each W bytes wide |
+| `0` | `8` | ASCII magic `AGBUF001` (`4147425546303031`) |
+| `8` | `32` | `schema_sha256`: raw SHA-256 digest of the canonical schema UTF-8 JSON bytes |
+| `40` | `N × W` | `N` contiguous records, each `W` bytes wide (`W >= 1`) |
 
-A schema has 1–256 triples `[name, code, unit]`. Python accepts lists or tuples at both levels. Names are unique strings satisfying Python's `str.isidentifier()` on the running version, including keywords. Each unit must contain a non-whitespace character. Names and units exclude U+0000–001F, U+007F and surrogate code points. Compare strings exactly, preserving whitespace and Unicode spelling. Never normalize names or convert units implicitly.
+The canonical schema bytes are `json.dumps(schema, ensure_ascii=False, separators=(",", ":")).encode("utf-8")`. On the wire and in memory, `nbytes` is never transmitted separately; it is strictly derived as `40 + rows * W` and must fit within `u64` (`<= 2^64 - 1`).
 
-The canonical schema is exactly `json.dumps(schema, ensure_ascii=False, separators=(",", ":")).encode("utf-8")` with L ≤ 65,536. Compare the complete header to the locally reconstructed bytes. Alternative JSON spellings, extra whitespace and a BOM fail this comparison. W is the sum of the field widths.
+### Schema & Field Rules
 
-| Code | Bytes | Domain |
+- `schema` has `1` to `256` triples `[name, code, unit]`. Python requires exact `tuple` or `list` at both levels (subclasses are rejected fail-closed).
+- Canonical schema UTF-8 JSON must not exceed `65,536` bytes.
+- `name`: exact `str`, unique within the schema, satisfying Python `str.isidentifier()` on the running interpreter (keywords allowed), excluding `U+0000..U+001F`, `U+007F`, and surrogates `U+D800..U+DFFF`.
+- `code`: exact `str`, one of `b`, `h`, `i`, `q`, `d`.
+- `unit`: exact `str` containing at least one non-whitespace character (`unit.strip() != ""`), excluding `U+0000..U+001F`, `U+007F`, and surrogates `U+D800..U+DFFF`.
+- Strings are compared verbatim without Unicode normalization or unit conversion.
+
+### Column Types & Value Domains
+
+| Code | Width (bytes) | Domain |
 | --- | ---: | --- |
-| `b` | 1 | signed two's complement, −128 to 127 |
-| `h` | 2 | signed two's complement, −32,768 to 32,767 |
-| `i` | 4 | signed two's complement, −2³¹ to 2³¹−1 |
-| `q` | 8 | signed two's complement, −2⁶³ to 2⁶³−1 |
-| `d` | 8 | finite IEEE 754 binary64, including both zeros and subnormals |
+| `b` | `1` | Signed two's complement integer, `[-128, 127]` |
+| `h` | `2` | Signed two's complement integer, `[-32768, 32767]` |
+| `i` | `4` | Signed two's complement integer, `[-2147483648, 2147483647]` |
+| `q` | `8` | Signed two's complement integer, `[-9223372036854775808, 9223372036854775807]` |
+| `d` | `8` | Finite IEEE 754 `binary64`, preserving `-0.0` and subnormals |
 
-Integer columns accept exact built-in `int` only. A double accepts an exact built-in finite `float` or an exact `int` whose finite float conversion round-trips through `int`. For example, 2⁵³+2 passes and 2⁵³+1 fails. Reject booleans, numeric subclasses, nulls, infinities and all NaNs. Preserve −0.0 and the smallest positive subnormal (`5e-324` encodes as `0100000000000000`). Represent missing data with a separate validity field and filter placeholders before aggregation.
+- Integer columns (`b`, `h`, `i`, `q`) accept exact built-in `int` (`type(v) is int`) within range only.
+- Float columns (`d`) accept exact built-in finite `float` (`type(v) is float and math.isfinite(v)`) or exact built-in `int` (`type(v) is int`) whose conversion to IEEE 754 `binary64` is finite and exact (`float(v) == v`, e.g. `2**53 + 2` passes while `2**53 + 1` and `2**1024` fail).
+- Reject `bool`, numeric subclasses, `None`, `Decimal`/`Fraction`, `NaN` (all signaling/quiet payloads), and `±Infinity` on both encoding and decoding. Preserve `-0.0` and the smallest positive subnormal (`5e-324` -> `0100000000000000`).
+- Missing values use a separate explicit validity flag column (e.g. `("score_valid", "b", "flag")`) filtered by the consumer before aggregation.
+- `rows` and non-tuple/list cell iterables reject `str`, `bytes`, `bytearray`, `memoryview`, `Mapping`, and `Set`. Row width is checked with at most `len(schema) + 1` items consumed.
 
-Use ordered iterables for rows and cells. Exclude strings, bytes, bytearrays, memory views, mappings and sets at both levels. Each row must contain exactly one value per column. Check iterable width with at most one extra cell.
+## 3. Transport, POSIX Path Safety & Verification Precedence
 
-## Transport and verification
+### Memory Transport (`pack_rows` / `read_buffer`)
 
-- `pack_rows` returns payload bytes and a pathless reference. Send both. `read_buffer` requires exact immutable `bytes`. Both default to 8,388,608 bytes including the header. Reject an oversized header before touching rows. Otherwise consume at most ⌊(budget − 12 − L) / W⌋ + 1 rows and fail at the first excess row. No disk spill.
-- For files, the caller selects a trusted, nonempty root independently. Pin it once with a directory descriptor. The root itself can follow system symlinks. Split the raw relative path on `/` before normalization. Reject empty segments, `.`, `..`, backslashes, ASCII controls including DEL, surrogates and components over 255 UTF-8 bytes. Traverse existing directories relative to pinned descriptors with `O_DIRECTORY | O_NOFOLLOW`. Never interpret paths as commands or URLs.
-- `publish` streams into an exclusive random temporary file in the target directory (mode 0600), hashing as it writes. Flush, change to 0400, fsync and close before committing with a hard link. Never overwrite. On pre-commit failure attempt to unlink the temporary file and preserve the original exception. After commit remove the temporary name. Failure here leaves the target committed. Directory durability after power loss is outside this contract.
-- `open_verified` defaults to 268,435,456 bytes. Only this reader accepts `max_bytes=None` for unlimited size. Explicit budgets require exact nonnegative integers. Open the final file read-only with `O_NOFOLLOW | O_NONBLOCK`. Verify regular-file type and length on the same descriptor used to read or map. Files over 1,048,576 bytes use a read-only mapping.
+- `pack_rows(schema, rows, *, max_bytes=8_388_608)` checks `max_bytes` (`type is int` and `>= 0`) and `schema` first. If `max_bytes < 40`, it raises `LimitError("batch_too_large")` without touching `rows`. Otherwise it sets `max_rows = (max_bytes - 40) // W`, consumes at most `max_rows + 1` rows in a single pass, and raises `LimitError("batch_too_large")` on the first excess row without spilling to disk.
+- `read_buffer` accepts exact `bytes` (`type(data) is bytes`) and defaults to `max_bytes=8_388_608`.
 
-Both readers check arguments, reference shape and versions, transport, schema including units against the required independent `expected_schema`, length equation and budget before reading. Check actual size, exact header, row alignment and count. In a bounded scan hash the entire payload and check all double fields for finiteness. A digest failure takes precedence over a simultaneous nonfinite value. Expose rows only after success.
+### POSIX File Transport (`publish` / `open_verified`)
 
-A trusted reference binds the payload. Its digest excludes the path, sender and task identity. A party able to replace both parts can recompute the digest. Authenticate references separately and keep files stable through verification and use. Concurrent truncation of a mapping can crash the reader. Retention belongs to the workspace owner.
+- Callers provide a trusted non-empty `root` independently of the message (`""` raises `PathError("invalid_root")`). `root` is opened once with `os.O_RDONLY | os.O_DIRECTORY` (allowing system root prefixes such as macOS `/tmp` and `/var`).
+- Relative `path` is split on `/` before any OS normalization: reject empty string, empty segments, `.`, `..`, `\`, `U+0000..U+001F`, `U+007F`, surrogates, and any component whose UTF-8 encoding exceeds `255` bytes. Traverse parent directories with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW`. Missing parent directories raise `FileNotFoundError`.
+- `publish` streams chunks into an exclusive random temporary file (`.agentbuf-<hex>`, mode `0o600`) inside the pinned parent directory while computing incremental SHA-256, then calls `flush()`, `os.fchmod(fd, 0o400)`, `os.fsync(fd)`, and `close()`, and commits via `os.link(..., follow_symlinks=False)`. An existing target raises `FileExistsError` without overwriting. Any pre-commit failure unlinks the temporary file and re-raises the original exception. Once `os.link` succeeds, failure to unlink the temporary file or close the directory raises `PublishCommittedError` (`committed=True`, `code="cleanup_failed"`, `.ref`, `__cause__`) without rolling back the target.
+- `open_verified` defaults to `max_bytes=268_435_456` (or `None` to disable the size cap). It opens the target with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, verifies `stat.S_ISREG(st.st_mode)` and `st.st_size == expected_nbytes` on the same descriptor (using `os.stat(..., follow_symlinks=False)` only to classify `ENXIO`/`ENODEV`/`EOPNOTSUPP` open failures as `not_regular_file`), and maps files larger than `1,048,576` bytes with read-only `mmap`.
 
-## Python reader and errors
+### Verification Precedence (Fail-Closed)
 
-Use a batch in a `with` block. Integer indexing yields a tuple, slicing yields a list, and iteration yields tuples lazily. `scan` selects distinct names in schema order from a nonempty list or tuple, or all fields with `None`. `column` yields scalars and `to_list` materializes rows. Bounds follow Python slicing. Reject boolean indices and scan bounds. Validate selections immediately. After idempotent close, metadata and length remain available. Reads and unfinished iterators raise `ValueError`.
+Both `read_buffer` and `open_verified` execute checks in this exact order before exposing a `Batch`:
 
-| Exception | Meaning or example code |
-| --- | --- |
-| `VersionError` | `unsupported_ref_version`, `unsupported_format` |
-| `StructureError` | Malformed JSON, `duplicate_json_key`, wrong fields, `schema_mismatch`, `invalid_nbytes`, `size_mismatch`, `header_mismatch` |
-| `PathError` | `invalid_root`, `invalid_path_component`, `not_regular_file` |
-| `LimitError` | Reference, schema, column or payload budget exceeded |
-| `IntegrityError` | `digest_mismatch` |
-| `ValueDomainError` | Invalid cells, row width or `nonfinite_double` |
-| `PublishCommittedError` | `cleanup_failed` while removing the temporary name or closing the directory after commit, with `committed=True`, `ref` and the original OS error as cause |
+1. Validate caller arguments (`data` exact `bytes` for buffer, non-empty `root` for file, `max_bytes` budget validity).
+2. Validate `expected_schema`.
+3. Validate `ref` (calling `parse_ref` if `ref` is `str | bytes`).
+4. Enforce transport `path` shape (`missing_path` for file, `unexpected_path` for buffer).
+5. Verify `ref.schema == expected_schema` (`schema_mismatch`).
+6. Compute `expected_nbytes = 40 + ref.rows * W`; verify `expected_nbytes <= 2^64 - 1` and (`max_bytes is None` or `expected_nbytes <= max_bytes`) (`batch_too_large`).
+7. Acquire payload bytes/mapping (`open_verified`: pinned path traversal, `S_ISREG`, `st_size == expected_nbytes`).
+8. Verify `len(data) == expected_nbytes` (`size_mismatch`), then exact 40-byte header equality `data[:40] == expected_header` (`header_mismatch`).
+9. Perform a single bounded chunked pass over `[40, expected_nbytes)` computing full SHA-256 and checking all `d` column values for finiteness. **`IntegrityError("digest_mismatch")` takes precedence over `ValueDomainError("nonfinite_double")`.**
 
-These classes derive from `AgentBufError` and expose a string `.code`. API mistakes use ordinary `TypeError`, `ValueError`, `KeyError` or `IndexError`. Existing targets raise `FileExistsError`. Missing parents raise `FileNotFoundError`. Other OS failures can propagate.
+**Trust boundary.** SHA-256 detects tampering relative to a trusted reference; it does not authenticate the sender if an attacker can replace both the reference and the payload. Callers must keep shared files immutable while any `Batch` remains open.
 
-## Conformance vectors
+### Python `Batch` Contract
 
-Concatenate the hex lines in each block. The [literal test fixtures](tests/vectors.py) are independent of the encoder.
+`Batch` supports `with`, idempotent `close()`, `.schema`, `.rows`, `.nbytes`, `.sha256`, `.closed`, and `len(batch)` (metadata and `len` remain readable after `close()`). Indexing (`int` or `slice`, rejecting `bool`), iteration, `scan(columns=None, *, start=None, stop=None)`, `column(name, *, start=None, stop=None)`, and `to_list(...)` reject invalid arguments immediately, forbid duplicate or out-of-order column selections, forbid `bool` scan bounds, never retain buffer exports across `yield`, and raise `ValueError` once closed.
 
-**A** uses the example reference and rows `(9007199254740993, 42, -0.0)` and `(-2, 17, 0.5)`. L = 58, W = 20, total = 110 bytes. The reference above supplies the digest.
+## 4. Closed Error Code Registry
+
+Every protocol/verification failure raises a subclass of `AgentBufError(Exception)` carrying an exact `.code` string from this closed table (no other `AgentBufError` codes exist):
+
+| Exception | Exhaustive `.code` values | Trigger condition |
+| --- | --- | --- |
+| `VersionError` | `unsupported_version` | `ref.version != 1` (or non-exact-`int`) |
+| `PathError` | `invalid_root` | Empty `root` (`""`) |
+| `PathError` | `invalid_path_component` | Invalid `/` segment, `\`/control/surrogate, `>255` UTF-8 bytes, or `ELOOP`/`ENOTDIR` |
+| `PathError` | `not_regular_file` | Target is FIFO, socket, symlink, directory, or device node |
+| `LimitError` | `reference_too_large` | Raw reference UTF-8 byte length exceeds `max_ref_bytes` |
+| `LimitError` | `too_many_columns` | Schema has more than `256` columns |
+| `LimitError` | `schema_too_large` | Canonical schema UTF-8 JSON exceeds `65,536` bytes |
+| `LimitError` | `batch_too_large` | `max_bytes < 40`, rows exceed `(max_bytes - 40) // W`, `expected_nbytes > max_bytes`, or `u64` overflow |
+| `IntegrityError` | `digest_mismatch` | Full-payload SHA-256 does not equal `ref.sha256` |
+| `StructureError` | `invalid_json` | Invalid UTF-8, BOM, syntax error, nesting overflow, or `NaN`/`±Infinity` constant |
+| `StructureError` | `duplicate_json_key` | Duplicate JSON key at any object depth after escape decoding |
+| `StructureError` | `invalid_reference` | Top-level JSON is not an object or key set is not `{"version","path","schema","rows","sha256"}` |
+| `StructureError` | `invalid_path_type` | `path` is neither `str` nor `None` |
+| `StructureError` | `invalid_rows` | `rows` is not exact `int` in `[0, 2^64 - 1]` |
+| `StructureError` | `invalid_sha256` | `sha256` is not 64 lowercase ASCII hex digits |
+| `StructureError` | `missing_path` | `open_verified` received `path is None` |
+| `StructureError` | `unexpected_path` | `read_buffer` received non-`None` `path` |
+| `StructureError` | `invalid_schema` | `schema` is empty or not exact `tuple`/`list` |
+| `StructureError` | `invalid_field` | Schema entry is not exact `tuple`/`list` of length `3` |
+| `StructureError` | `invalid_field_name` | Name is not valid identifier `str`, contains forbidden chars, or duplicates an earlier name |
+| `StructureError` | `invalid_type_code` | Type code is not in `{"b","h","i","q","d"}` |
+| `StructureError` | `invalid_unit` | Unit is not non-blank valid `str` |
+| `StructureError` | `schema_mismatch` | `ref.schema != expected_schema` |
+| `StructureError` | `size_mismatch` | Payload byte length or `st_size` differs from `40 + rows * W` |
+| `StructureError` | `header_mismatch` | Payload bytes `0..40` differ from `b"AGBUF001" + schema_sha256` |
+| `ValueDomainError` | `invalid_row` | Row is not iterable or is a forbidden container (`str`/`bytes`/`bytearray`/`memoryview`/`Mapping`/`Set`) |
+| `ValueDomainError` | `row_width_mismatch` | Row length differs from column count |
+| `ValueDomainError` | `invalid_integer` | `b`/`h`/`i`/`q` cell is not exact `int` or is out of range |
+| `ValueDomainError` | `invalid_double` | `d` cell is not exact finite `float` or lossless `int` |
+| `ValueDomainError` | `nonfinite_double` | Decoded `binary64` cell is `NaN` or `±Infinity` |
+| `PublishCommittedError` | `cleanup_failed` | Post-commit `unlink` or directory `close` failed (`committed=True`, `.ref`, `__cause__`) |
+
+Python API type/usage mistakes raise `TypeError`, `ValueError`, `KeyError`, or `IndexError`. Existing publish targets raise `FileExistsError`; missing parent directories raise `FileNotFoundError`; other OS failures propagate as `OSError`.
+
+## 5. Conformance Vectors
+
+Concatenate the hex lines in each block. Independent fixtures live in [tests/vectors.py](tests/vectors.py).
+
+**Vector A** uses the example reference above and rows `(9007199254740993, 42, -0.0)` and `(-2, 17, 0.5)`. `W = 20`, total = `80` bytes (`40` header + `40` payload), SHA-256 `f36727a01378c6e16b41150ee4cb20948d63f28195296d2757113144c045865a`.
 
 ```hex
-495352524f5730313a000000
-5b5b226964222c2271222c22696e646578225d2c5b226d73222c2269222c226d73225d2c5b2273636f7265222c2264222c22726174696f225d5d
+4147425546303031
+55bb8e675586d68a922646eaf966918c7ba83b4f53a45e504dbd75c14eeb7d45
 01000000000020002a0000000000000000000080
 feffffffffffffff11000000000000000000e03f
 ```
 
-**B** uses `[["x","b","µs"],["y","h","n"]]` with U+00B5. L = 31 and W = 3. The first two lines alone give the empty table (43 bytes, SHA-256 `e107e5a404ada5def3405f295edd4117277ef8bccc2ffe719d89afdbb9707022`). Adding the rows `(-128, -32768)` and `(127, 32767)` gives 49 bytes with SHA-256 `b1cf43a3fb0aa682680286d4679392296c774504ba030c4350cc7c117a900f6e`.
+**Vector B** uses `[["x","b","µs"],["y","h","n"]]` (`µ` = U+00B5), `W = 3`. The header line (`40` bytes) alone gives the empty table (SHA-256 `3ceb4c07092b63d4604ddb1338d8c114d8fc27613e284b3561ca97da859af093`). Adding rows `(-128, -32768)` and `(127, 32767)` gives `46` bytes with SHA-256 `a96c631f1818437065d83faa32d8baef9be5df98b750e85f534ab7241fddbc67`.
 
 ```hex
-495352524f5730311f000000
-5b5b2278222c2262222c22c2b573225d2c5b2279222c2268222c226e225d5d
+4147425546303031
+ed347917b9114dde34cb5c8e87adcc6963d93ccb398a99c421245801617ac321
 800080
 7fff7f
 ```

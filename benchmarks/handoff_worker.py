@@ -21,15 +21,14 @@ def compact(obj):
     return json.dumps(obj, separators=(",", ":")).encode()
 
 
-def reference(fmt, n, size, digest):
+def reference(fmt, n, digest):
+    del fmt
     return compact(
         {
-            "ref_version": 1,
-            "format": fmt,
+            "version": 1,
             "path": NAME,
             "schema": BASE,
             "rows": n,
-            "nbytes": size,
             "sha256": digest,
         }
     )
@@ -111,10 +110,9 @@ def produce(root, fmt, n):
         stream.flush()
         os.fchmod(stream.fileno(), 0o400)
         os.fsync(stream.fileno())
-        size = stream.tell()
     os.link(tmp, target)
     tmp.unlink()
-    return reference(fmt, n, size, sink.digest.hexdigest())
+    return reference(fmt, n, sink.digest.hexdigest())
 
 
 def decode(fmt, data, n):
@@ -174,7 +172,7 @@ def receive(root, fmt, n, wire):
         source = nullcontext(target.read_bytes())
     with source as stream:
         data = stream.read_buffer() if fmt == "arrow" else stream
-        require(wire == reference(fmt, n, len(data), hashlib.sha256(data).hexdigest()))
+        require(wire == reference(fmt, n, hashlib.sha256(data).hexdigest()))
         yield decode(fmt, data, n)
 
 

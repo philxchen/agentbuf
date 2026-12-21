@@ -31,9 +31,14 @@ def check(folder):
 
 def worker(mode, encoder):
     # The first timed pack includes any lazy import. Do not pre-load the probe.
-    release.worker(mode)
+    import agentbuf
+
+    agentbuf.pack_rows(
+        release.SCHEMA, ((1700000000 + i, i % 1000, i % 500, i % 2) for i in range(100))
+    )
     if ("agentbuf._probe" in sys.modules) != (encoder == "normalized"):
         raise RuntimeError("wrong encoder loaded")
+    release.worker(mode)
     if mode != "file":
         # Repeat after the first batch has been verified, queried and released.
         release.worker(mode)

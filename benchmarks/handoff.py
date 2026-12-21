@@ -56,8 +56,8 @@ def check_adapters():
             changed = json.loads(wire)["schema"]
             changed[2][2] = "us"
             for key, value in (
+                ("version", 2),
                 ("rows", 15),
-                ("nbytes", 1),
                 ("sha256", "0" * 64),
                 ("schema", changed),
             ):

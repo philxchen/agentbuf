@@ -29,8 +29,25 @@ SCHEMA = (
     ("ok", "b", "bool"),
 )
 NAME = "runs/timing.bin"
-# Fixed inputs and independent little-endian struct encodings.
+# Fixed inputs and independent little-endian struct encodings (AGBUF001).
 CASES = {
+    "small": (
+        100,
+        4950,
+        "1beff51ea6db1551825091538e8db98d4a70c225f8904cea2e4c84a2ae47fa20",
+    ),
+    "limit": (
+        493445,
+        123102290,
+        "97716a8eb1544edddd1ccb88196b637e18f007db6b24d6087c10e402e0181368",
+    ),
+    "file": (
+        1000000,
+        249500000,
+        "4295b09729362d70e2dab684a763eed36447964f0219d5dcd6328204911f4f70",
+    ),
+}
+LEGACY_CASES = {
     "small": (100, 4950, "c56813736e74ffbfbd818bbcec09863837f09ba75d9812a95db432f4ab097528"),
     "limit": (
         493441,
@@ -84,7 +101,7 @@ def worker(mode):
     from agentbuf import dump_ref, open_verified, pack_rows, publish, read_buffer
 
     n, expected, digest = CASES.get(mode, CASES["file"])
-    sample = {"mode": mode, "rows": n, "payload_B": 95 + n * 17}
+    sample = {"mode": mode, "rows": n, "payload_B": 40 + n * 17}
     if mode in ("cold", "warm"):
         wire = sys.stdin.buffer.read()
         loaded, pages = residency(Path(NAME))
@@ -98,11 +115,13 @@ def worker(mode):
         start = perf_counter_ns()
         if mode == "file":
             ref = publish(".", NAME, SCHEMA, rows)
+            actual_size = Path(NAME).stat().st_size
         else:
             payload, ref = pack_rows(SCHEMA, rows)
+            actual_size = len(payload)
         wire = dump_ref(ref)
         sample["pack_ns"] = perf_counter_ns() - start
-        if ref.nbytes != sample["payload_B"] or ref.sha256 != digest:
+        if actual_size != sample["payload_B"] or ref.sha256 != digest:
             raise ValueError("wrong payload")
         if mode == "file":
             sys.stdout.buffer.write(wire)
@@ -156,12 +175,17 @@ def measure():
 
 
 def summarize(samples):
+    legacy = bool(samples and samples[0].get("payload_B") == 95 + samples[0].get("rows", 0) * 17)
+    cases = LEGACY_CASES if legacy else CASES
+    header_B = 95 if legacy else 40
+    ref_sizes = {"small": 231, "limit": 237} if legacy else {"small": 205, "limit": 208}
+    default_ref_B = 264 if legacy else 222
     groups = {}
     for mode in ("small", "limit", "file", "cold", "warm"):
         rows = [r for r in samples if r["mode"] == mode]
-        n, expected, _ = CASES.get(mode, CASES["file"])
+        n, expected, _ = cases.get(mode, cases["file"])
         keys = {"rows", "payload_B", "ref_B", "peak_B"}
-        if mode in CASES:
+        if mode in cases:
             keys.add("pack_ns")
         if mode != "file":
             keys.update(("verify_ns", "sum_ns", "before_expand_B", "expand_ns", "elapsed_sum"))
@@ -176,11 +200,11 @@ def summarize(samples):
                 raise ValueError("invalid sample")
             if (row["rows"], row["payload_B"], row.get("elapsed_sum", expected)) != (
                 n,
-                95 + n * 17,
+                header_B + n * 17,
                 expected,
             ):
                 raise ValueError("wrong workload")
-            if row["ref_B"] != {"small": 231, "limit": 237}.get(mode, 264):
+            if row["ref_B"] != ref_sizes.get(mode, default_ref_B):
                 raise ValueError("wrong reference size")
             if "pages" in row and row["resident"] != (row["pages"] if mode == "warm" else 0):
                 raise ValueError("incorrect cache state")

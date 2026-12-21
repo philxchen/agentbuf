@@ -22,12 +22,21 @@ class ReleaseTests(unittest.TestCase):
         pkg = folder / "src/agentbuf"
         pkg.mkdir(parents=True)
         (pkg / "__init__.py").write_bytes(b"")
+        (folder / "LICENSE").write_bytes(b"Apache-2.0\n")
         info = "agentbuf-1.0.dist-info/"
         wheel = folder / "agentbuf-1.0-py3-none-any.whl"
         good = {
             "agentbuf/__init__.py": b"",
             info + "WHEEL": b"Root-Is-Purelib: true\nTag: py3-none-any\n",
-            info + "METADATA": b"Name: agentbuf\nVersion: 1.0\nRequires-Python: >=3.11\n",
+            info + "METADATA": (
+                b"Metadata-Version: 2.4\n"
+                b"Name: agentbuf\n"
+                b"Version: 1.0\n"
+                b"License-Expression: Apache-2.0\n"
+                b"License-File: LICENSE\n"
+                b"Requires-Python: >=3.11\n"
+            ),
+            info + "licenses/LICENSE": b"Apache-2.0\n",
             info + "RECORD": b"",
         }
         for change in (
@@ -36,6 +45,17 @@ class ReleaseTests(unittest.TestCase):
             {"agentbuf/__init__.py": b"import other"},
             {"extra.pth": b""},
             {info + "METADATA": good[info + "METADATA"] + b"Requires-Dist: other\n"},
+            {
+                info + "METADATA": good[info + "METADATA"].replace(
+                    b"License-Expression: Apache-2.0", b"License-Expression: MIT"
+                )
+            },
+            {
+                info + "METADATA": good[info + "METADATA"].replace(
+                    b"License-File: LICENSE\n", b""
+                )
+            },
+            {info + "licenses/LICENSE": b"MIT\n"},
             {info + "WHEEL": b"Root-Is-Purelib: false\nTag: py3-none-any\n"},
         ):
             with self.subTest(change=change), zipfile.ZipFile(wheel, "w") as archive:

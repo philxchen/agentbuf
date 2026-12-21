@@ -16,7 +16,7 @@ class BatchTests(unittest.TestCase):
         for key, expected in {
             "schema": SCHEMA,
             "rows": 2,
-            "nbytes": 110,
+            "nbytes": 80,
             "sha256": SHA,
             "closed": False,
         }.items():
@@ -109,7 +109,7 @@ class BatchTests(unittest.TestCase):
             pending = b.scan()
         b.close()
         self.assertTrue(b.closed)
-        self.assertEqual((len(b), b.rows, b.schema, b.sha256, b.nbytes), (2, 2, SCHEMA, SHA, 110))
+        self.assertEqual((len(b), b.rows, b.schema, b.sha256, b.nbytes), (2, 2, SCHEMA, SHA, 80))
         for it in [*active, pending]:
             with self.assertRaises(ValueError):
                 next(it)

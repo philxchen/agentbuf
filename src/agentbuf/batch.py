@@ -7,7 +7,7 @@ from struct import Struct
 from types import TracebackType
 from typing import Self
 
-from .codec import Layout, Schema
+from .codec import HEADER_SIZE, Layout, Schema
 from .reference import Reference
 
 
@@ -32,7 +32,7 @@ class Batch:
 
     @property
     def nbytes(self) -> int:
-        return self._ref.nbytes
+        return HEADER_SIZE + self._ref.rows * self._layout.row.size
 
     @property
     def sha256(self) -> str:
@@ -72,17 +72,15 @@ class Batch:
             index += self.rows
         if not 0 <= index < self.rows:
             raise IndexError("row out of range")
-        layout = self._layout
-        return layout.row.unpack_from(data, len(layout.header) + index * layout.row.size)
+        return self._layout.row.unpack_from(data, HEADER_SIZE + index * self._layout.row.size)
 
     def __iter__(self) -> Iterator[tuple]:
         return self.scan()
 
     def _offsets(self, selection: slice) -> range:
         first, stop, step = selection.indices(self.rows)
-        base = len(self._layout.header)
         width = self._layout.row.size
-        return range(base + width * first, base + width * stop, width * step)
+        return range(HEADER_SIZE + width * first, HEADER_SIZE + width * stop, width * step)
 
     def _selection(self, columns, start, stop) -> tuple[Struct, range]:
         self._payload()

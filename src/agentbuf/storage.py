@@ -7,7 +7,6 @@ import secrets
 import stat
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
-from itertools import islice
 from mmap import ACCESS_READ, mmap
 
 from .batch import Batch
@@ -17,15 +16,14 @@ from .codec import (
     _TUPLE_OR_LIST,
     NATIVE_THRESHOLD,
     Layout,
-    _bounded_cells,
-    encoded_blocks_python,
     get_native,
     loaded_native,
-    slow_record,
+    pack_python_block,
+    pack_with_native,
     verify,
 )
-from .errors import PathError, PublishCommittedError, StructureError, ValueDomainError
-from .reference import Reference, check_read, make_ref, path_components
+from .errors import PathError, PublishCommittedError, StructureError
+from .reference import VERSION, Reference, check_read, path_components
 
 _DEFAULT_LIMIT = 256 << 20
 _MMAP_THRESHOLD = 1 << 20
@@ -78,56 +76,14 @@ def _parent(root, parts: tuple[str, ...]) -> Iterator[int]:
 
 
 def _stream_native_blocks(stream, digest, native, layout: Layout, it, block_rows: int) -> int:
-    codes = layout.codes_bytes
-    stride = layout.row.size
-    width = len(layout.schema)
-    bounds = layout.bounds
-    pack = layout.row.pack
     total = 0
     while True:
-        res = native.pack_batch(codes, stride, it, block_rows, b"")
-        if len(res) == 2:
-            block, packed = res
-            if packed:
-                stream.write(block)
-                digest.update(block)
-                total += packed
-            if packed < block_rows:
-                return total
-            continue
-        block, packed, fallback = res
+        block, packed = pack_with_native(native, layout, it, block_rows)
         if packed:
             stream.write(block)
             digest.update(block)
             total += packed
-        # Handle fallback row; if it is a general iterable, pack remaining blocks cleanly.
-        if type(fallback) in _TUPLE_OR_LIST:
-            first = slow_record(fallback, width, bounds, pack)
-        else:
-            values = _bounded_cells(fallback, width)
-            if len(values) != width:
-                raise ValueDomainError("row_width_mismatch")
-            rec = native.pack_record(codes, values)
-            first = rec if rec is not None else slow_record(values, width, bounds, pack)
-        parts = [first]
-        for row in islice(it, block_rows - 1):
-            if type(row) in _TUPLE_OR_LIST:
-                rec = native.pack_record(codes, row)
-                if rec is None:
-                    rec = slow_record(row, width, bounds, pack)
-            else:
-                cells = _bounded_cells(row, width)
-                if len(cells) != width:
-                    raise ValueDomainError("row_width_mismatch")
-                rec = native.pack_record(codes, cells)
-                if rec is None:
-                    rec = slow_record(cells, width, bounds, pack)
-            parts.append(rec)
-        joined = b"".join(parts)
-        stream.write(joined)
-        digest.update(joined)
-        total += len(parts)
-        if len(parts) < block_rows:
+        if packed < block_rows:
             return total
 
 
@@ -153,10 +109,12 @@ def _write(fd: int, path: str, layout: Layout, rows) -> Reference:
             count = _stream_native_blocks(stream, digest, native, layout, it, native_block_rows)
         else:
             tried_native = False
-            for block, packed in encoded_blocks_python(layout, it, py_block_rows):
-                stream.write(block)
-                digest.update(block)
-                count += packed
+            while True:
+                block, packed = pack_python_block(layout, it, py_block_rows)
+                if packed:
+                    stream.write(block)
+                    digest.update(block)
+                    count += packed
                 if packed < py_block_rows:
                     break
                 if not tried_native and count >= NATIVE_THRESHOLD:
@@ -168,7 +126,6 @@ def _write(fd: int, path: str, layout: Layout, rows) -> Reference:
                         )
                         break
         stream.flush()
-        size = stream.tell()
         os.fchmod(fd, 0o400)
         os.fsync(fd)
     except BaseException:
@@ -177,7 +134,7 @@ def _write(fd: int, path: str, layout: Layout, rows) -> Reference:
             cleanup.close()
         raise
     cleanup.close()
-    return make_ref(layout, path, count, size, digest.hexdigest())
+    return Reference(VERSION, path, layout.schema, count, digest.hexdigest())
 
 
 def publish(root, path: str, schema, rows) -> Reference:
@@ -226,17 +183,17 @@ def open_verified(
 ) -> Batch:
     """Check the entire file before returning a batch. Keep mapped files stable until close."""
     root = _root_path(root)
-    ref, layout = check_read(ref, expected_schema, max_bytes, file=True)
+    ref, layout, expected_nbytes = check_read(ref, expected_schema, max_bytes, file=True)
     parts = path_components(ref.path)
 
     with ExitStack() as cleanup:
         with _parent(root, parts) as parent:
             fd = _open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, parent)
             try:
-                data = _read(fd, ref.nbytes, cleanup)
+                data = _read(fd, expected_nbytes, cleanup)
             finally:
                 os.close(fd)
-        verify(data, layout, ref.nbytes, ref.sha256)
+        verify(data, layout, expected_nbytes, ref.sha256)
         batch = Batch(data, layout, ref)
         cleanup.pop_all()  # The verified batch now owns the mapping, if any.
         return batch

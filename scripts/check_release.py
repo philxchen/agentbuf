@@ -52,7 +52,12 @@ def audit_wheel(wheel, root, version):
         raise ValueError("unexpected wheel name or tags")
     info = f"agentbuf-{version}.dist-info/"
     sources = {f"agentbuf/{p.name}": p for p in (root / "src/agentbuf").glob("*.py")}
-    expected = set(sources) | {info + k for k in ("METADATA", "RECORD", "WHEEL")}
+    license_file = root / "LICENSE"
+    if not license_file.is_file():
+        raise ValueError("missing repository LICENSE file")
+    expected = set(sources) | {
+        info + k for k in ("METADATA", "RECORD", "WHEEL", "licenses/LICENSE")
+    }
     with zipfile.ZipFile(wheel) as archive:
         names = [entry.filename for entry in archive.infolist() if not entry.is_dir()]
         if "agentbuf/__init__.py" not in sources or sorted(names) != sorted(expected):
@@ -67,10 +72,13 @@ def audit_wheel(wheel, root, version):
         if (
             meta["Name"] != "agentbuf"
             or meta["Version"] != version
+            or meta["License-Expression"] != "Apache-2.0"
+            or meta.get_all("License-File") != ["LICENSE"]
             or meta["Requires-Python"] != ">=3.11"
             or "Requires-Dist" in meta
             or tags["Root-Is-Purelib"] != "true"
             or tags.get_all("Tag") != ["py3-none-any"]
+            or archive.read(info + "licenses/LICENSE") != license_file.read_bytes()
         ):
             raise ValueError("unexpected package metadata or runtime dependencies")
 

@@ -78,6 +78,13 @@ def _compile(out_path: Path) -> None:
     )
 
 
+def _license_file() -> Path | None:
+    for candidate in (ROOT / "LICENSE", ROOT.parent / "LICENSE"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def _write_dist_info(target: Path, project: dict[str, object]) -> str:
     py, abi, plat = _tags()
     name = str(project["name"])
@@ -85,12 +92,19 @@ def _write_dist_info(target: Path, project: dict[str, object]) -> str:
     dist_info = f"{name.replace('-', '_')}-{version}.dist-info"
     info_dir = target / dist_info
     info_dir.mkdir(parents=True, exist_ok=True)
+    license_expr = project.get("license")
+    license_path = _license_file() if license_expr else None
+    if license_expr and license_path is None:
+        raise FileNotFoundError("LICENSE file not found")
     lines = [
-        "Metadata-Version: 2.1",
+        "Metadata-Version: 2.4" if license_expr else "Metadata-Version: 2.1",
         f"Name: {name}",
         f"Version: {version}",
         f"Summary: {project['description']}",
     ]
+    if license_expr:
+        lines.append(f"License-Expression: {license_expr}")
+        lines.append("License-File: LICENSE")
     keywords = project.get("keywords", [])
     if keywords:
         lines.append(f"Keywords: {','.join(keywords)}")
@@ -100,6 +114,10 @@ def _write_dist_info(target: Path, project: dict[str, object]) -> str:
     for label, url in project.get("urls", {}).items():
         lines.append(f"Project-URL: {label}, {url}")
     (info_dir / "METADATA").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if license_path is not None:
+        licenses_dir = info_dir / "licenses"
+        licenses_dir.mkdir(exist_ok=True)
+        shutil.copyfile(license_path, licenses_dir / "LICENSE")
     (info_dir / "WHEEL").write_text(
         "Wheel-Version: 1.0\nGenerator: agentbuf-native\n"
         f"Root-Is-Purelib: false\nTag: {py}-{abi}-{plat}\n",

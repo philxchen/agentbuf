@@ -9,7 +9,7 @@ from agentbuf import LimitError, dump_ref, pack_rows, read_buffer
 
 SCHEMA = (("x", "b", "u"),)
 LIMIT = 8_388_608
-MAX_ROWS = LIMIT - 27  # 12-byte prefix + 15-byte schema
+MAX_ROWS = LIMIT - 40  # 40-byte AGBUF001 header
 
 
 class MemoryLimitTests(unittest.TestCase):

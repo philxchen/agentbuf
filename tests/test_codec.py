@@ -36,29 +36,29 @@ from agentbuf import (
 class CodecTests(unittest.TestCase):
     def test_fixed_vectors(self):
         for schema, rows, data, size, digest in (
-            (SCHEMA, ROWS, DATA, 110, SHA),
-            (SMALL, [], HEADER, 43, EMPTY_SHA),
+            (SCHEMA, ROWS, DATA, 80, SHA),
+            (SMALL, [], HEADER, 40, EMPTY_SHA),
             (
                 SMALL,
                 [(-128, -32768), (127, 32767)],
                 HEADER + bytes.fromhex("8000807fff7f"),
-                49,
+                46,
                 SMALL_SHA,
             ),
         ):
             with self.subTest(size=size):
                 ref = Reference(
-                    ref_version=1,
-                    format="ISRROW01",
+                    version=1,
                     path=None,
                     schema=schema,
                     rows=len(rows),
-                    nbytes=size,
                     sha256=digest,
                 )
                 self.assertEqual(pack_rows(schema, iter(rows)), (data, ref))
+                self.assertEqual(len(data), size)
                 with read_buffer(data, ref, expected_schema=schema) as batch:
                     self.assertEqual(list(batch), rows)
+                    self.assertEqual(batch.nbytes, size)
                     if schema == SCHEMA:
                         self.assertEqual(math.copysign(1, batch[0][-1]), -1)
 
@@ -110,7 +110,7 @@ class CodecTests(unittest.TestCase):
         for row, code in (
             ((2**63, 0, float("inf")), "invalid_integer"),
             ((0, 2**31, 2**1024), "invalid_integer"),
-            ((0, 0, 2**1024), "inexact_double"),
+            ((0, 0, 2**1024), "invalid_double"),
             ((True, 0), "row_width_mismatch"),
         ):
             with self.assertRaises(ValueDomainError) as error:
@@ -154,7 +154,7 @@ class CodecTests(unittest.TestCase):
             -0.0,
         ]
         data, ref = pack_rows(DOUBLE, ((x,) for x in values))
-        self.assertEqual(data[27:35], bytes.fromhex("0100000000000000"))
+        self.assertEqual(data[40:48], bytes.fromhex("0100000000000000"))
         self.assertEqual(data[-8:], bytes.fromhex("0000000000000080"))
         result = list(read_buffer(data, ref, expected_schema=DOUBLE).column("x"))
         self.assertEqual(result, values)
@@ -189,10 +189,9 @@ class CodecTests(unittest.TestCase):
         )
         with self.assertRaises(LimitError):
             pack_rows(many, [])
-        unit = "µ" * 32761  # 14 bytes of JSON syntax and field text
+        unit = "µ" * 32761  # 14 bytes of JSON syntax and field text -> 65,536 bytes
         data, _ = pack_rows([("x", "b", unit)], [])
-        self.assertEqual(data[8:12], b"\0\0\1\0")
-        self.assertEqual(len(data), 65548)
+        self.assertEqual(len(data), 40)
         with self.assertRaises(LimitError):
             pack_rows([("x", "b", unit + "a")], [])
 
@@ -234,7 +233,7 @@ class CodecTests(unittest.TestCase):
         with self.assertRaises(StructureError):
             pack_rows(BYTE + DOUBLE, [])
 
-    def test_schema_limits_apply_to_yielded_fields(self):
+    def test_schema_rejects_subclasses(self):
         class Fields(list):
             def __len__(self):
                 return 1
@@ -243,24 +242,15 @@ class CodecTests(unittest.TestCase):
             def __len__(self):
                 return 3
 
-        class Endless(list):
-            def __iter__(self):
-                for i in range(257):
-                    yield (f"x{i}", "b", "u")
-                raise AssertionError("read past the first excess field")
-
         with self.assertRaisesRegex(StructureError, "invalid_schema"):
-            pack_rows(Fields(), [])
+            pack_rows(Fields([BYTE[0]]), [])
         with self.assertRaisesRegex(StructureError, "invalid_field"):
-            pack_rows([Triple(("x", "b"))], [])
-        with self.assertRaisesRegex(LimitError, "too_many_columns"):
-            pack_rows(Endless(BYTE), [])
-        self.assertEqual(pack_rows(Fields([Triple(BYTE[0])]), [(-1,)])[0], BYTE_HEADER + b"\xff")
+            pack_rows([Triple(("x", "b", "u"))], [])
 
     def test_unicode_kept_verbatim(self):
         schema = [["class", "b", " µ "], ["é", "i", "秒"], ["e\u0301", "b", "μ"]]
         data, ref = pack_rows(schema, [(1, 2, 3)])
-        self.assertIn(" µ ".encode(), data)
+        self.assertEqual(ref.schema[0][2], " µ ")
         self.assertEqual(read_buffer(data, ref, expected_schema=schema)[0], (1, 2, 3))
         schema[0][-1] = "µ"
         with self.assertRaises(StructureError) as error:
@@ -298,17 +288,17 @@ class CodecTests(unittest.TestCase):
                 raise AssertionError("read before checking header")
 
         with self.assertRaises(LimitError):
-            pack_rows(BYTE, Untouchable(), max_bytes=26)
-        self.assertEqual(pack_rows(BYTE, [], max_bytes=27)[0], BYTE_HEADER)
-        self.assertEqual(pack_rows(BYTE, [[1], [2]], max_bytes=29)[0], BYTE_HEADER + b"\1\2")
+            pack_rows(BYTE, Untouchable(), max_bytes=39)
+        self.assertEqual(pack_rows(BYTE, [], max_bytes=40)[0], BYTE_HEADER)
+        self.assertEqual(pack_rows(BYTE, [[1], [2]], max_bytes=42)[0], BYTE_HEADER + b"\1\2")
         for n in (0, 1, 7):
             positions = count()
             rows = ((v,) if v < n else None for v in positions)
             with self.assertRaises(LimitError):
-                pack_rows(BYTE, rows, max_bytes=27 + n)
+                pack_rows(BYTE, rows, max_bytes=40 + n)
             self.assertEqual(next(positions), n + 1)
         with self.assertRaises(LimitError):
-            pack_rows(SCHEMA, repeat(ROWS[0]), max_bytes=109)
+            pack_rows(SCHEMA, repeat(ROWS[0]), max_bytes=79)
 
     def test_in_memory_only(self):
         with (

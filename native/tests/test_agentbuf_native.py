@@ -11,6 +11,7 @@ import sysconfig
 import tempfile
 import types
 import unittest
+from email.parser import BytesParser
 from itertools import count
 from pathlib import Path
 from unittest.mock import patch
@@ -175,7 +176,7 @@ import sys, agentbuf
 from agentbuf.codec import NATIVE_THRESHOLD
 assert "agentbuf_native._native" not in sys.modules
 data, ref = agentbuf.pack_rows((("x", "b", "u"),), [(i % 100,) for i in range(100)])
-assert len(data) == 127 and ref.rows == 100
+assert len(data) == 140 and ref.rows == 100
 assert "agentbuf_native._native" not in sys.modules
 data2, ref2 = agentbuf.pack_rows((("x", "b", "u"),), ((i % 100,) for i in range(NATIVE_THRESHOLD)))
 assert ref2.rows == NATIVE_THRESHOLD
@@ -212,7 +213,7 @@ with agentbuf.read_buffer(data, ref, expected_schema=schema) as b:
                 ((True,), "row_width_mismatch"),
                 ((128, 2**1024), "invalid_integer"),
                 ((1, 2**53 + 1), "invalid_double"),
-                ((1, 2**1024), "inexact_double"),
+                ((1, 2**1024), "invalid_double"),
             ):
                 with self.subTest(code=code):
                     with self.assertRaises(ValueDomainError) as exc:
@@ -222,7 +223,7 @@ with agentbuf.read_buffer(data, ref, expected_schema=schema) as b:
 
         cells = count()
         with self.assertRaises(LimitError):
-            pack_rows((("x", "b", "u"),), [(1,), cells], max_bytes=28)
+            pack_rows((("x", "b", "u"),), [(1,), cells], max_bytes=41)
         self.assertEqual(next(cells), 0)
 
         # Mixed large batch with exact ints & subnormals matches pure Python digest.
@@ -272,6 +273,19 @@ with agentbuf.read_buffer(data, ref, expected_schema=schema) as b:
             compiler, flags = backend.compiler_command()
         self.assertEqual(compiler, "clang++")
         self.assertIn("-fdenormal-fp-math=ieee", flags)
+
+    def test_dist_info_includes_apache_license(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dist_info = backend.prepare_metadata_for_build_wheel(tmp)
+            info_dir = Path(tmp) / dist_info
+            meta = BytesParser().parsebytes((info_dir / "METADATA").read_bytes())
+            self.assertEqual(meta["Metadata-Version"], "2.4")
+            self.assertEqual(meta["Name"], "agentbuf-native")
+            self.assertEqual(meta["License-Expression"], "Apache-2.0")
+            self.assertEqual(meta.get_all("License-File"), ["LICENSE"])
+            self.assertEqual(
+                (info_dir / "licenses/LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes()
+            )
 
 
 if __name__ == "__main__":

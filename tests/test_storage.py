@@ -22,6 +22,7 @@ from vectors import (
     BYTE_HEADER,
     DATA,
     EMPTY_SHA,
+    FILE_WIRE,
     HEADER,
     ROWS,
     SCHEMA,
@@ -45,7 +46,6 @@ from agentbuf import (
     publish,
 )
 
-FILE_WIRE = WIRE.replace(b'"schema":', b'"path":"batches/demo.bin","schema":')
 REF = parse_ref(FILE_WIRE)
 MIB = 1 << 20
 
@@ -87,14 +87,15 @@ class StorageTests(unittest.TestCase):
                 self.assertEqual((self.root / name).read_bytes(), data)
                 self.assertEqual(stat.S_IMODE((self.root / name).stat().st_mode), 0o400)
                 self.assertEqual(
-                    (ref.path, ref.rows, ref.nbytes, ref.sha256),
-                    (name, len(rows), len(data), digest),
+                    (ref.path, ref.rows, ref.sha256),
+                    (name, len(rows), digest),
                 )
                 if name == REF.path:
                     self.assertEqual(dump_ref(ref), FILE_WIRE)
                 for raw in (ref, dump_ref(ref), dump_ref(ref).decode()):
                     with open_verified(self.root, raw, expected_schema=list(schema)) as batch:
                         self.assertEqual(batch.to_list(), rows)
+                        self.assertEqual(batch.nbytes, len(data))
                         self.assertEqual(batch.sha256, digest)
         self.assertEqual(set(self.parent.iterdir()), {self.target, self.parent / "空"})
 
@@ -104,13 +105,12 @@ class StorageTests(unittest.TestCase):
             open_verified(missing, REF)
         with self.assertRaises(TypeError):
             open_verified(missing, json.loads(FILE_WIRE), expected_schema=SCHEMA)
-        for limit in (True, 1.0, IntSubclass(110), -1):
+        for limit in (True, 1.0, IntSubclass(80), -1):
             with self.assertRaises(ValueError if limit == -1 else TypeError):
                 open_verified(missing, b"!", expected_schema=SCHEMA, max_bytes=limit)
         for bad in (
             WIRE,
-            FILE_WIRE.replace(b"ref_version", b"version"),
-            FILE_WIRE.replace(b'"rows":2', b'"rows":3'),
+            FILE_WIRE.replace(b'"version":1', b'"ref_version":1'),
             FILE_WIRE.replace(b'"rows":2', b'"rows":2,"rows":2'),
         ):
             with self.assertRaises(StructureError):
@@ -118,14 +118,14 @@ class StorageTests(unittest.TestCase):
         with self.assertRaisesRegex(StructureError, "schema_mismatch"):
             open_verified(missing, REF, expected_schema=SMALL, max_bytes=0)
         with self.assertRaises(LimitError):
-            open_verified(missing, REF, expected_schema=SCHEMA, max_bytes=109)
+            open_verified(missing, REF, expected_schema=SCHEMA, max_bytes=79)
         limit = 256 * MIB
         for size, error in ((limit, FileNotFoundError), (limit + 1, LimitError)):
-            ref = replace(REF, schema=BYTE, rows=size - len(BYTE_HEADER), nbytes=size)
+            ref = replace(REF, schema=BYTE, rows=size - len(BYTE_HEADER))
             with self.assertRaises(error):
                 open_verified(missing, ref, expected_schema=BYTE)
         self.target.write_bytes(DATA)
-        for limit in (110, None):
+        for limit in (80, None):
             with open_verified(self.root, REF, expected_schema=SCHEMA, max_bytes=limit) as batch:
                 self.assertEqual(sum(batch.column("ms")), 59)
 
@@ -191,7 +191,6 @@ class StorageTests(unittest.TestCase):
 
     def test_fifo_rejected_without_a_writer(self):
         os.mkfifo(self.target)
-        # A regression to a blocking open must time out, not hang the test runner.
         code = """
 import sys
 from agentbuf import PathError, open_verified, parse_ref
@@ -209,7 +208,6 @@ sys.exit(1)
         )
 
     def test_socket_rejected_even_when_open_itself_fails(self):
-        # Keep the path short enough for sockaddr_un even on macOS.
         with tempfile.TemporaryDirectory(dir="/tmp") as root, socket.socket(socket.AF_UNIX) as sock:
             sock.bind(os.path.join(root, "socket"))
             with self.assertRaises(PathError):
@@ -305,11 +303,10 @@ sys.exit(1)
         self.assertEqual(list(self.parent.iterdir()), [])
 
     def test_wide_blocks_and_mapped_projection(self):
-        # Maximum row width. A 64 KiB block contains exactly 32 rows.
         schema = [(f"c{i}", "d", "u") for i in range(256)]
         row = (5e-324, -0.0) * 128
         body = json.dumps(schema, separators=(",", ":")).encode()
-        header = b"ISRROW01" + struct.pack("<I", len(body)) + body
+        header = b"AGBUF001" + hashlib.sha256(body).digest()
         record = bytes.fromhex("01000000000000000000000000000080") * 128
         for n in (31, 32, 33, 513):
             path = f"wide-{n}"
@@ -406,7 +403,7 @@ sys.exit(1)
         self.assertEqual((self.root / "table").stat().st_nlink, 1)
 
     def test_size_and_header_before_digest(self):
-        for data in (DATA[:-1], DATA + b"!", b"!" + DATA[1:]):
+        for data in (DATA[:-1], DATA + b"!", b"!" + DATA[1:], DATA[:8] + b"\xff" * 32 + DATA[40:]):
             self.target.write_bytes(data)
             ref = replace(REF, sha256=hashlib.sha256(data).hexdigest())
             with self.assertRaises(StructureError):
@@ -420,7 +417,6 @@ sys.exit(1)
                 REF,
                 schema=BYTE,
                 rows=size - len(BYTE_HEADER),
-                nbytes=size,
                 sha256=hashlib.sha256(data).hexdigest(),
             )
             with patch("agentbuf.storage.mmap", wraps=mmap.mmap) as mapping:
@@ -445,7 +441,7 @@ sys.exit(1)
                         next(it)
 
     def test_mmap_verification_failure_releases_mapping(self):
-        data = DATA[:70] + bytes(20 * 60_000 - 8) + struct.pack("<d", float("inf"))
+        data = DATA[:40] + bytes(20 * 60_000 - 8) + struct.pack("<d", float("inf"))
         mappings = []
 
         def capture(*args, **kwargs):
@@ -458,15 +454,15 @@ sys.exit(1)
             (b"!" + data[1:], SHA, StructureError),
         ):
             self.target.write_bytes(payload)
-            ref = replace(REF, rows=60_000, nbytes=len(payload), sha256=digest)
+            ref = replace(REF, rows=60_000, sha256=digest)
             with patch("agentbuf.storage.mmap", capture), self.assertRaises(error):
                 open_verified(self.root, ref, expected_schema=SCHEMA)
             self.assertTrue(mappings[-1].closed)
 
     def test_interrupted_float_check_releases_mapping(self):
-        data = DATA[:70] + bytes(20 * 60_000)
+        data = DATA[:40] + bytes(20 * 60_000)
         self.target.write_bytes(data)
-        ref = replace(REF, rows=60_000, nbytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        ref = replace(REF, rows=60_000, sha256=hashlib.sha256(data).hexdigest())
         with self.target.open("rb") as stream:
             mapping = mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ)
         failure = KeyboardInterrupt()

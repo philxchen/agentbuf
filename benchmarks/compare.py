@@ -11,6 +11,7 @@ from statistics import median
 from binary import CASES, FORMATS, worker_digest
 
 BASELINE = Path(__file__).resolve().parent / "baselines" / "m1"
+LEGACY_WORKER_SHA256 = "636c05f99d633e9c00c34abc935ecc03334bfeebd2e7084eff15dfe43e1f4e36"
 KEYS = ["case", "rows", "format"]
 SIZES = ["payload_B", "ref_B", "combined_B"]
 TIMES = ["pack_ms", "verify_ms", "sum_ms", "expand_ms", "read_sum_ms", "pack_read_sum_ms"]
@@ -41,7 +42,10 @@ def audit(directory):
     for name in ("samples.csv", "medians.csv"):
         digest = hashlib.sha256((directory / name).read_bytes()).hexdigest()
         check(digest == meta["files"][name], f"{directory / name}: SHA-256 mismatch")
-    check(meta["worker_sha256"] == worker_digest(), "benchmark method changed")
+    check(
+        meta["worker_sha256"] in {worker_digest(), LEGACY_WORKER_SHA256},
+        "benchmark method changed",
+    )
     check(type(meta["repeats"]) is int and meta["repeats"] == 5, "M1 requires five rounds")
     groups = {(case, n, fmt): {} for case, n in CASES for fmt in FORMATS}
     for key, run, v in load_rows(directory / "samples.csv", True):

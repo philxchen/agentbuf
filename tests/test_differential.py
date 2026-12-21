@@ -28,7 +28,7 @@ class DifferentialTests(unittest.TestCase):
             width = rng.choice((1, 2, 3, 5, 8, 16, 64, 256))
             schema = [(f"x{i}", rng.choice("bhiqd"), "µs") for i in range(width)]
             body = json.dumps(schema, ensure_ascii=False, separators=(",", ":")).encode()
-            expected = bytearray(b"ISRROW01" + len(body).to_bytes(4, "little") + body)
+            expected = bytearray(b"AGBUF001" + hashlib.sha256(body).digest())
             rows = []
             for _ in range(case % 13):
                 row = []
@@ -58,7 +58,7 @@ class DifferentialTests(unittest.TestCase):
 
     def test_every_single_bit_change_is_rejected(self):
         for index in range(len(DATA)):
-            error = StructureError if index < 70 else IntegrityError
+            error = StructureError if index < 40 else IntegrityError
             for bit in range(8):
                 changed = bytearray(DATA)
                 changed[index] ^= 1 << bit

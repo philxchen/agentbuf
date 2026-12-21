@@ -63,18 +63,18 @@ def check_handoff(rows):
         if (row["ref_B"], row["payload_B"], row["sha256"]) != (
             264,
             17_000_095,
-            release.CASES["file"][2],
+            release.LEGACY_CASES["file"][2],
         ):
             raise ValueError("unexpected handoff data")
 
 
 def series(folder, kind, *, frozen=False):
     if frozen:
-        # Compare the archived codec to M5 even after src/ evolves.
-        expected = json.loads(evaluate.HERE.with_name("metadata.json").read_text())["sources"]
-        if kind == "handoff":
+        # Compare the archived codec and handoff drivers to M5.1 even after src/ evolves.
+        expected = json.loads((ARCHIVE / "handoff/first/metadata.json").read_text())["sources"]
+        if kind == "pack":
             for p in (native.HERE, native.CONSUMER, release.HERE):
-                expected[p.name] = native.digest(p)
+                expected.pop(p.name, None)
     else:
         expected = native.sources()
         if kind == "pack":

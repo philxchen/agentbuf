@@ -1,5 +1,6 @@
-"""Tests for M5.2 pure-Python fast paths, schema cache safety, and three-tier dispatch."""
+"""Tests for stateless validation, canonical JSON round-trips, and three-tier dispatch."""
 
+import hashlib
 import json
 import tempfile
 import types
@@ -46,17 +47,17 @@ class FakeNative:
         return prefix, 0, row
 
 
-class PureFastPathTests(unittest.TestCase):
-    def test_fast_json_and_valid_text_parity(self):
+class PurePathTests(unittest.TestCase):
+    def test_tricky_units_roundtrip(self):
         tricky_units = ['a"b', "a\\b", " ms", "ms ", " µ ", "秒", "a/b", "ratio [1]"]
         for unit in tricky_units:
             schema = (("x", "b", unit), ("é", "i", "ms"))
             expected_json = json.dumps(schema, ensure_ascii=False, separators=(",", ":")).encode(
                 "utf-8"
             )
+            expected_header = b"AGBUF001" + hashlib.sha256(expected_json).digest()
             data, ref = pack_rows(schema, [(-1, 2)])
-            self.assertEqual(data[:12], b"ISRROW01" + len(expected_json).to_bytes(4, "little"))
-            self.assertEqual(data[12 : 12 + len(expected_json)], expected_json)
+            self.assertEqual(data[:40], expected_header)
             wire = dump_ref(ref)
             self.assertEqual(parse_ref(wire), ref)
             with read_buffer(data, wire, expected_schema=schema) as batch:
@@ -77,9 +78,9 @@ class PureFastPathTests(unittest.TestCase):
             123,
         ):
             with self.subTest(bad=bad), self.assertRaises(StructureError):
-                Reference(1, "ISRROW01", None, SCHEMA, 2, 110, bad)
+                Reference(1, None, SCHEMA, 2, bad)
 
-    def test_schema_cache_isolation_and_eviction(self):
+    def test_schema_isolation_and_immutability(self):
         mutable = [["a", "b", "ms"], ["b", "i", "s"]]
         data1, ref1 = pack_rows(mutable, [(1, 2)])
         mutable[0][2] = "us"
@@ -87,24 +88,16 @@ class PureFastPathTests(unittest.TestCase):
         self.assertNotEqual(ref1.sha256, ref2.sha256)
         self.assertEqual(ref2.schema[0][2], "us")
 
-        # Unhashable list inside tuple must not fail cache lookup.
         mixed_container = (["a", "b", "ms"], ("b", "i", "s"))
         data3, _ = pack_rows(mixed_container, [(1, 2)])
         self.assertEqual(data3, data1)
 
-        # String subclass must be rejected without polluting cache.
         class StrChild(str):
             def __hash__(self):
                 raise AssertionError("should not hash subclass")
 
         with self.assertRaises(StructureError):
             pack_rows(((StrChild("a"), "b", "ms"),), [])
-
-        # Evict cache cleanly past 32 schemas.
-        for i in range(40):
-            s = ((f"c{i}", "b", "u"),)
-            d, r = pack_rows(s, [(i,)])
-            self.assertEqual(read_buffer(d, dump_ref(r), expected_schema=s)[0], (i,))
 
     def test_widths_one_to_nine_and_threshold_boundary(self):
         for width in (1, 2, 3, 4, 5, 8, 9):
@@ -167,7 +160,6 @@ class DispatchTests(unittest.TestCase):
     def test_small_batches_do_not_load_native(self):
         fake = FakeNative()
         with patch.object(codec.importlib, "import_module", return_value=fake) as imp:
-            # Small list, small generator, and exact threshold generator stay pure Python.
             pack_rows(SCHEMA, ROWS)
             pack_rows(BYTE, ((1,) for _ in range(100)))
             pack_rows(BYTE, ((1,) for _ in range(codec.NATIVE_THRESHOLD)))
@@ -178,14 +170,12 @@ class DispatchTests(unittest.TestCase):
     def test_large_batches_lazy_load_native(self):
         fake = FakeNative()
         with patch.object(codec.importlib, "import_module", return_value=fake) as imp:
-            # List above threshold triggers native immediately.
             big_list = [(1,)] * (codec.NATIVE_THRESHOLD + 1)
             _data, ref = pack_rows(BYTE, big_list)
             self.assertEqual(ref.rows, codec.NATIVE_THRESHOLD + 1)
             imp.assert_called_once_with("agentbuf_native._native")
             self.assertEqual(len(fake.batch_calls), 1)
 
-        # Reset and verify iterator crossing threshold lazy-loads native.
         codec._native_state = None
         fake = FakeNative()
         with patch.object(codec.importlib, "import_module", return_value=fake) as imp:

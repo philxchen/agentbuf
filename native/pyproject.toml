@@ -7,6 +7,7 @@ backend-path = ["."]
 name = "agentbuf-native"
 version = "0.1.0rc2.dev0"
 description = "Optional C++23 native accelerator for AgentBuf fixed-width numeric table packing."
+license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = []
 keywords = [

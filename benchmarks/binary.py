@@ -70,12 +70,12 @@ def validate_rows(rows, limits):
 
 
 def envelope(fmt, schema, data, n):
+    del fmt
     fields = {
-        "ref_version": 1,
-        "format": fmt,
+        "version": 1,
+        "path": None,
         "schema": schema,
         "rows": n,
-        "nbytes": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),
     }
     return json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode()

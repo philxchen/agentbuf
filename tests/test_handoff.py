@@ -1,19 +1,18 @@
 """Exercise the example programs as separate interpreters with byte streams."""
 
 import hashlib
+import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from vectors import DATA, ROWS, SHA, WIRE
+from vectors import DATA, FILE_WIRE, ROWS, SHA, TIMING_SHA, US_SHA
 
 from agentbuf import dump_ref, open_verified, parse_ref
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
-FILE_WIRE = WIRE.replace(b'"schema":', b'"path":"batches/demo.bin","schema":')
-US_SHA = b"eee4423450562e0b27e7382c0528f60e6abe917747454a8f593082bd0108cb92"
 
 
 class HandoffTests(unittest.TestCase):
@@ -52,16 +51,19 @@ class HandoffTests(unittest.TestCase):
 
     def test_tampered_record(self):
         # Flip one bit of the first ID. The reported total would still be 59.
-        self.target.write_bytes(DATA[:70] + bytes([DATA[70] ^ 1]) + DATA[71:])
+        self.target.write_bytes(DATA[:40] + bytes([DATA[40] ^ 1]) + DATA[41:])
         self.rejected(self.invoke("consumer.py", wire=FILE_WIRE), b"digest_mismatch")
 
     def test_changed_unit_with_matching_digest(self):
-        data = DATA.replace(b'"i","ms"', b'"i","us"')
-        self.assertEqual(hashlib.sha256(data).hexdigest().encode(), US_SHA)
-        self.target.write_bytes(data)
-        wire = FILE_WIRE.replace(b'"i","ms"', b'"i","us"').replace(SHA.encode(), US_SHA)
-        # Positive control: the exact same file and message are valid for a us task.
         expected = (("id", "q", "index"), ("ms", "i", "us"), ("score", "d", "ratio"))
+        us_header = b"AGBUF001" + hashlib.sha256(
+            json.dumps(expected, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        ).digest()
+        data = us_header + DATA[40:]
+        self.assertEqual(hashlib.sha256(data).hexdigest(), US_SHA)
+        self.target.write_bytes(data)
+        wire = FILE_WIRE.replace(b'"i","ms"', b'"i","us"').replace(SHA.encode(), US_SHA.encode())
+        # Positive control: the exact same file and message are valid for a us task.
         with open_verified(self.root, wire, expected_schema=expected) as batch:
             self.assertEqual(list(batch), ROWS)
         self.rejected(self.invoke("consumer.py", wire=wire), b"schema_mismatch")
@@ -69,18 +71,14 @@ class HandoffTests(unittest.TestCase):
     def test_wrong_row_count(self):
         self.target.write_bytes(DATA)
         wrong = FILE_WIRE.replace(b'"rows":2', b'"rows":3')
-        self.rejected(self.invoke("consumer.py", wire=wrong), b"invalid_nbytes")
-        consistent = wrong.replace(b'"nbytes":110', b'"nbytes":130')
-        self.rejected(self.invoke("consumer.py", wire=consistent), b"size_mismatch")
+        self.rejected(self.invoke("consumer.py", wire=wrong), b"size_mismatch")
 
     def test_valid_but_incomplete_delivery(self):
         # A sender could reissue a consistent reference for only the first row.
         data = DATA[:-20]
         self.target.write_bytes(data)
-        wire = (
-            FILE_WIRE.replace(b'"rows":2', b'"rows":1')
-            .replace(b'"nbytes":110', b'"nbytes":90')
-            .replace(SHA.encode(), hashlib.sha256(data).hexdigest().encode())
+        wire = FILE_WIRE.replace(b'"rows":2', b'"rows":1').replace(
+            SHA.encode(), hashlib.sha256(data).hexdigest().encode()
         )
         self.rejected(self.invoke("consumer.py", wire=wire), b"unexpected_row_count")
 
@@ -105,14 +103,9 @@ class HandoffTests(unittest.TestCase):
         wire = self.success(self.invoke("producer.py", "--million"))
         ref = parse_ref(wire)
         self.assertEqual(wire, dump_ref(ref))
-        self.assertEqual(
-            (ref.path, ref.rows, ref.nbytes), ("runs/timing.bin", 1_000_000, 17_000_095)
-        )
-        # Independent digest of the canonical timing header and <qiib records.
-        self.assertEqual(
-            ref.sha256, "de74b34fd548c4e67f7ece79c86ab419e882f08f46caae5496fef1da6c838783"
-        )
-        self.assertEqual(len(wire), 264)
-        self.assertEqual((self.root / ref.path).stat().st_size, ref.nbytes)
+        self.assertEqual((ref.path, ref.rows), ("runs/timing.bin", 1_000_000))
+        self.assertEqual(ref.sha256, TIMING_SHA)
+        self.assertEqual(len(wire), 222)
+        self.assertEqual((self.root / ref.path).stat().st_size, 17_000_040)
         summary = self.success(self.invoke("consumer.py", "--million", wire=wire))
         self.assertEqual(summary, b"1000000 rows, sum(elapsed)=249500000 ms, sum(ok)=500000\n")

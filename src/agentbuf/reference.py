@@ -1,13 +1,13 @@
-"""Versioned JSON references, independent of the payload format."""
+"""Canonical v1 JSON references, independent of payload storage."""
 
 import json
 from dataclasses import dataclass
 
-from .codec import _LAYOUT_ID_CACHE, FORMAT, Layout, Schema, check_budget, valid_text
+from .codec import HEADER_SIZE, MAX_U64, Layout, Schema, check_budget, compact_json, valid_text
 from .errors import LimitError, PathError, StructureError, VersionError
 
-REF_VERSION = 1
-_REQUIRED = {"ref_version", "format", "schema", "rows", "nbytes", "sha256"}
+VERSION = 1
+_REQUIRED = frozenset(("version", "path", "schema", "rows", "sha256"))
 _HEX = "0123456789abcdef"
 
 
@@ -28,56 +28,27 @@ def path_components(path: str) -> tuple[str, ...]:
 
 @dataclass(frozen=True, slots=True)
 class Reference:
-    """Immutable v1 metadata. A missing path denotes an in-memory batch."""
+    """Immutable canonical v1 metadata. A null path denotes an in-memory batch."""
 
-    ref_version: int
-    format: str
+    version: int
     path: str | None
     schema: Schema
     rows: int
-    nbytes: int
     sha256: str
 
     def __post_init__(self):
-        if type(self.ref_version) is not int or self.ref_version != REF_VERSION:
-            raise VersionError("unsupported_ref_version")
-        if type(self.format) is not str or self.format != FORMAT:
-            raise VersionError("unsupported_format")
+        if type(self.version) is not int or self.version != VERSION:
+            raise VersionError("unsupported_version")
         if self.path is not None:
             path_components(self.path)
         layout = Layout.build(self.schema)
         object.__setattr__(self, "schema", layout.schema)
-        if type(self.rows) is not int or self.rows < 0:
+        if type(self.rows) is not int or not (0 <= self.rows <= MAX_U64):
             raise StructureError("invalid_rows")
-        if (
-            type(self.nbytes) is not int
-            or self.nbytes != len(layout.header) + self.rows * layout.row.size
-        ):
-            raise StructureError("invalid_nbytes")
+        if HEADER_SIZE + self.rows * layout.row.size > MAX_U64:
+            raise LimitError("batch_too_large")
         if type(self.sha256) is not str or len(self.sha256) != 64 or self.sha256.strip(_HEX):
             raise StructureError("invalid_sha256")
-
-
-def make_ref(layout: Layout, path: str | None, rows: int, nbytes: int, sha256: str) -> Reference:
-    """Construct a validated Reference directly from trusted internal state."""
-    ref = object.__new__(Reference)
-    _SET_REF_VERSION(ref, REF_VERSION)
-    _SET_FORMAT(ref, FORMAT)
-    _SET_PATH(ref, path)
-    _SET_SCHEMA(ref, layout.schema)
-    _SET_ROWS(ref, rows)
-    _SET_NBYTES(ref, nbytes)
-    _SET_SHA256(ref, sha256)
-    return ref
-
-
-_SET_REF_VERSION = Reference.ref_version.__set__
-_SET_FORMAT = Reference.format.__set__
-_SET_PATH = Reference.path.__set__
-_SET_SCHEMA = Reference.schema.__set__
-_SET_ROWS = Reference.rows.__set__
-_SET_NBYTES = Reference.nbytes.__set__
-_SET_SHA256 = Reference.sha256.__set__
 
 
 def _unique_object(pairs):
@@ -90,7 +61,7 @@ def _unique_object(pairs):
 
 
 def _reject_constant(_):
-    raise StructureError("invalid_json_constant")
+    raise StructureError("invalid_json")
 
 
 def parse_ref(raw: str | bytes, *, max_ref_bytes: int = 131_072) -> Reference:
@@ -103,23 +74,28 @@ def parse_ref(raw: str | bytes, *, max_ref_bytes: int = 131_072) -> Reference:
     try:
         if isinstance(raw, bytes):
             if raw.startswith(b"\xef\xbb\xbf"):
-                raise StructureError("invalid_bom")
+                raise StructureError("invalid_json")
             raw = raw.decode("utf-8")
-        elif len(raw.encode("utf-8")) > max_ref_bytes:
-            raise LimitError("reference_too_large")
+        else:
+            if raw.startswith("\ufeff"):
+                raise StructureError("invalid_json")
+            if len(raw.encode("utf-8")) > max_ref_bytes:
+                raise LimitError("reference_too_large")
         obj = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
     except (ValueError, RecursionError):
         raise StructureError("invalid_json") from None
-    if not isinstance(obj, dict):
+    if not isinstance(obj, dict) or obj.keys() != _REQUIRED:
         raise StructureError("invalid_reference")
-    if obj.keys() == _REQUIRED:
-        obj["path"] = None
-    elif obj.keys() != _REQUIRED | {"path"} or obj["path"] is None:
-        raise StructureError("invalid_reference_fields")
-    return Reference(**obj)
+    return Reference(
+        version=obj["version"],
+        path=obj["path"],
+        schema=obj["schema"],
+        rows=obj["rows"],
+        sha256=obj["sha256"],
+    )
 
 
-def check_read(ref, expected_schema, max_bytes, *, file: bool) -> tuple[Reference, Layout]:
+def check_read(ref, expected_schema, max_bytes, *, file: bool) -> tuple[Reference, Layout, int]:
     """Apply both transports' checks in the same order before any payload access."""
     if not file or max_bytes is not None:
         check_budget(max_bytes)
@@ -130,30 +106,22 @@ def check_read(ref, expected_schema, max_bytes, *, file: bool) -> tuple[Referenc
         raise StructureError("missing_path" if file else "unexpected_path")
     if layout.schema != ref.schema:
         raise StructureError("schema_mismatch")
-    if max_bytes is not None and ref.nbytes > max_bytes:
+    expected_nbytes = HEADER_SIZE + ref.rows * layout.row.size
+    if expected_nbytes > MAX_U64 or (max_bytes is not None and expected_nbytes > max_bytes):
         raise LimitError("batch_too_large")
-    return ref, layout
+    return ref, layout, expected_nbytes
 
 
 def dump_ref(ref: Reference) -> bytes:
-    """Serialize a reference as compact UTF-8, omitting absent paths."""
+    """Serialize a reference as compact UTF-8 JSON."""
     if type(ref) is not Reference:
         raise TypeError("expected a Reference")
-    schema = ref.schema
-    entry = _LAYOUT_ID_CACHE.get(id(schema))
-    layout = entry[1] if entry is not None and entry[0] is schema else Layout.build(schema)
-    tail = b',"rows":%d,"nbytes":%d,"sha256":"%s"}' % (
-        ref.rows,
-        ref.nbytes,
-        ref.sha256.encode("ascii"),
-    )
-    if ref.path is None:
-        return layout.ref_prefix + tail
-    path_json = json.dumps(ref.path, ensure_ascii=False).encode("utf-8")
-    return (
-        b'{"ref_version":1,"format":"ISRROW01","path":'
-        + path_json
-        + b',"schema":'
-        + layout.body
-        + tail
+    return compact_json(
+        {
+            "version": ref.version,
+            "path": ref.path,
+            "schema": ref.schema,
+            "rows": ref.rows,
+            "sha256": ref.sha256,
+        }
     )

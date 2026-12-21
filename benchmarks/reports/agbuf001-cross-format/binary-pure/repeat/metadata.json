@@ -1,0 +1,16 @@
+{
+  "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "python": "CPython 3.14.3",
+  "packages": {
+    "msgpack": "1.2.4",
+    "protobuf": "7.37.1",
+    "pyarrow": "26.0.1",
+    "numpy": "2.5.5"
+  },
+  "repeats": 5,
+  "worker_sha256": "7a4db367917b96f1f69e55c60a3087fe4122f75130ae5bdcb7b4c54192bb4219",
+  "files": {
+    "samples.csv": "68479ccd0680d03fbe0ead859e9a40f5935c51a3401a310609fa7956e95afff1",
+    "medians.csv": "0d79176264e24632f98be9e4189d93c82c7017bb9f4549b60a59b2705fd7421b"
+  }
+}

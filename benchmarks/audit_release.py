@@ -9,6 +9,7 @@ from release import HERE, summarize
 
 MAC = HERE.parent / "reports/m4"
 LINUX = HERE.parent / "reports/m4.1"
+LEGACY_SCRIPT_SHA256 = "27cc8f42d614c9cf269ab83c3ec16fc693065d30fe71dfa37f053307874faa96"
 
 
 def check_manifest(root):
@@ -46,13 +47,17 @@ def audit(first, repeat):
     for folder in (first, repeat):
         meta = json.loads((folder / "metadata.json").read_text())
         started = datetime.fromisoformat(meta.pop("started_utc"))
-        if meta["script_sha256"] != hashlib.sha256(HERE.read_bytes()).hexdigest():
+        rows = json.loads((folder / "samples.json").read_text())
+        legacy = bool(rows and rows[0].get("payload_B") == 95 + rows[0].get("rows", 0) * 17)
+        expected_script = (
+            LEGACY_SCRIPT_SHA256 if legacy else hashlib.sha256(HERE.read_bytes()).hexdigest()
+        )
+        if meta["script_sha256"] != expected_script:
             raise ValueError("measurement script changed")
         if baseline is None:
             baseline, first_start = meta, started
         elif meta != baseline or started <= first_start:
             raise ValueError("incompatible runs or invalid timestamps")
-        rows = json.loads((folder / "samples.json").read_text())
         summary = check_samples(rows, meta["page_B"])
         if summary != json.loads((folder / "medians.json").read_text()):
             raise ValueError("incorrect medians")

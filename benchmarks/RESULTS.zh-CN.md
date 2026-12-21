@@ -1,73 +1,65 @@
-# M1 内存性能基线
+# AgentBuf 性能基准总览
 
 [English](README.md) · 简体中文
 
-2026-12-20 · AgentBuf `3b906d5` · Apple M4 Pro · macOS 27.3 arm64 · CPython 3.14.3
+本目录包含跨格式基准驱动、安装包与页缓存基准、纯标准库审计工具以及只读保留的各阶段性能归档（`m1` 至 `agbuf001-cross-format`）。
 
-本次测量关注一个具体问题。输入为 Python 元组列表，生产者打包并生成引用，消费者验收后计算 `sum(elapsed)`。在 10 万行小整数样本上，AgentBuf 这条路径耗时 47.02 ms，其中打包约 40 ms。若生产者已经打好包，消费者只需 7.37 ms。Arrow IPC 消费者只需 0.62 ms，优势主要来自原生列聚合。
+## 最新基准（`AGBUF001` 规范线协议 + 精简 TCB）
 
-## 10 万行小整数
+- **[AGBUF001 跨格式重跑报告](reports/agbuf001-cross-format/README.zh-CN.md)**（[汇总内存 CSV](reports/agbuf001-cross-format/combined-binary.csv)、[汇总交接 CSV](reports/agbuf001-cross-format/combined-handoff.csv)）：在 Apple M4 Pro（`macOS 27.3` arm64、CPython `3.14.3`、每格 10 轮）的隔离 wheel 环境中重跑 [binary.py](binary.py) 与 [handoff.py](handoff.py)，全面验证固化后的 `AGBUF001` 40 字节固定头、5 键 `version: 1` 引用与精简后的最小 TCB（已移除 `exec()`、全局布局缓存、`fast_json` 与 `make_ref`）。
+  - **10 万行小整数内存测试**（打包 + 验收 + 单列 `elapsed` 求和）：AgentBuf 纯 Python 为 **`18.295 ms`**（载荷 `1,700,040 B` + 引用 `208 B`、峰值 RSS `62.8 MiB`），自动原生（`agentbuf-native`）为 **`9.489 ms`**（峰值 RSS `63.2 MiB`），快于 `struct`（`38.864 ms`）、Arrow IPC（`40.124 ms`）、Protobuf（`44.174 ms`）与 MessagePack（`71.321 ms`）。
+  - **100 万行双进程文件交接**（进程启动至退出端到端）：AgentBuf 纯 Python 为 **`414.74 ms`**（文件 `17,000,040 B` + 管道引用 `222 B`、消费者 RSS `43.2 MiB`），自动原生为 **`310.47 ms`**（其中发布 `87.42 ms`、消费者 RSS `43.2 MiB`），快于 Arrow IPC（`660.95 ms`、`84.3 MiB` RSS）、MessagePack（`900.40 ms`、`197.5 MiB` RSS）、JSON 行数组（`1,067.96 ms`、`236.9 MiB` RSS）与 JSON 对象数组（`1,624.11 ms`、`384.6 MiB` RSS）。
 
-耗时单位为 ms，大小单位为 B，峰值 RSS 为 MiB。每格独立取 5 次中位数，分项中位数相加可能与合计略有差异。
+## 归档索引
 
-| 实现 | 数据 | 引用 | 打包 | 验收 | 单列求和 | 验收至求和 | 打包至求和 | 追加展开 | 峰值 RSS |
+`reports/` 与 `baselines/` 下的历史 `ISRROW01` 归档均只读保留供纵向对比：
+
+| 阶段 | 范围与内容 | 平台 / Python | 归档链接 |
+| --- | --- | --- | --- |
+| **AGBUF001 跨格式** | 40B 固定头 + 5 键 JSON 引用；纯 Python 与自动原生 vs. `struct`/JSON/MessagePack/Protobuf/Arrow IPC | Apple M4 Pro, CPython 3.14.3 | [agbuf001-cross-format](reports/agbuf001-cross-format/README.zh-CN.md) |
+| **M5.2 跨格式** | 线协议固化前 `ISRROW01` 纯 Python 与自动原生跨格式矩阵 | Apple M4 Pro, CPython 3.14.3 | [m5.2-cross-format](reports/m5.2-cross-format/README.zh-CN.md) |
+| **M5.2 三层调度** | `NATIVE_THRESHOLD = 16,384`、`preload()` 与 100 行冷/热调用（`ISRROW01`） | Apple M4 Pro, CPython 3.14.3 | [m5.2](reports/m5.2/README.zh-CN.md) |
+| **M5.1 / M5.1 首调 / M5** | 独立 C++23 探针在 Linux AArch64 与 macOS arm64 的评估 | Linux AArch64 & Apple M4 Pro | [m5.1](reports/m5.1/README.zh-CN.md) · [m5.1-first-call](reports/m5.1-first-call/README.zh-CN.md) · [m5](reports/m5/README.md) |
+| **M4.2 消融实验** | 逐模块纯 Python 优化消融对比（`ISRROW01`） | Apple M4 Pro, CPython 3.14.3 | [m4.2](reports/m4.2/README.md) |
+| **M4 / M4.1 安装包基准** | 已安装 wheel 在 macOS 与 Linux 上的 `mincore` 冷/热页缓存对比 | macOS arm64 & Linux x86-64/AMD | [m4](reports/m4/README.md) · [m4.1](reports/m4.1/README.md) |
+| **M3 双进程交接** | 首批双进程文件发布、验收与跨格式对比 | Apple M4 Pro, CPython 3.14.3 | [m3](reports/m3/README.md) |
+| **M2 / M2.1 内存与文件** | 校验 `Struct` 整数打包优化与百万行文件补测 | Apple M4 Pro, CPython 3.14.3 | [m2.1](reports/m2.1/README.md) · [m2](reports/m2/README.md) |
+| **M1 内存基线** | 初始未优化版本 `3b906d5` 的内存跨格式基线 | Apple M4 Pro, CPython 3.14.3 | [baselines/m1](baselines/m1/metadata.json) |
+
+## 审计与复现
+
+仅使用 Python 标准库即可校验全部已归档报告的 SHA-256 清单、样本不变量与汇总中位数：
+
+```sh
+uv --no-cache run --no-project python -B -m unittest discover -s benchmarks -v
+uv --no-cache run --no-project python -B benchmarks/compare.py
+```
+
+使用当前 `AGBUF001` 源码或已安装 wheel 复跑内存与双进程基准（输出目录放在 `.gitignore` 忽略的 `benchmarks/results/` 下；注意 `compare.py` 无参数用于核对 M1 历史基线，`compare.py <dir>` 按 M1 的 `ISRROW01` 字节口径做同比，而对 `AGBUF001` 新结果应使用 `compare.audit(...)` 或 `audit_handoff.py` 校验）：
+
+```sh
+PYTHONPATH=src uv --no-cache run --python 3.14.3 --script benchmarks/binary.py --repeats 5 --out benchmarks/results/binary-agbuf001
+PYTHONPATH=src uv --no-cache run --python 3.14.3 --script benchmarks/handoff.py --cpu "Apple M4 Pro" --out benchmarks/results/handoff-agbuf001
+uv --no-cache run --no-project python -B benchmarks/audit_handoff.py benchmarks/results/handoff-agbuf001
+```
+
+如需复现与 [AGBUF001 跨格式报告](reports/agbuf001-cross-format/README.zh-CN.md) 一致的隔离安装包测量，先运行 `scripts/check_release.py` 构建纯标准库 wheel（可选再构建 `native/` wheel），安装到仓库外隔离虚拟环境后不设 `PYTHONPATH` 直接使用该虚拟环境的 Python 运行 `benchmarks/binary.py`、`benchmarks/handoff.py` 或 `benchmarks/release.py`。
+
+## M1 内存基线快照（`3b906d5`，历史 `ISRROW01` 口径）
+
+2026-12-20 在 Apple M4 Pro（`macOS 27.3` arm64、CPython `3.14.3`）记录于 [baselines/m1/samples.csv](baselines/m1/samples.csv) 与 [baselines/m1/medians.csv](baselines/m1/medians.csv)（`150` 条逐次记录、`30` 组中位数；10 万行小整数中位数如下）：
+
+| 实现 | 数据 B | 引用 B | 打包 ms | 验收 ms | 单列求和 ms | 验收至求和 ms | 打包至求和 ms | 追加展开 ms | 峰值 RSS MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| AgentBuf | 1,700,095 | 237 | 39.83 | 0.57 | 6.74 | 7.37 | 47.02 | 12.04 | 61.1 |
+| AgentBuf（`3b906d5`） | 1,700,095 | 237 | 39.83 | 0.57 | 6.74 | 7.37 | 47.02 | 12.04 | 61.1 |
 | struct | 1,700,000 | 235 | 34.39 | 0.54 | 2.30 | 2.88 | 37.19 | 4.43 | 67.0 |
 | MessagePack | 1,184,805 | 236 | 32.84 | 32.25 | 1.56 | 33.81 | 66.66 | 0.15 | 61.5 |
 | Protobuf | 961,616 | 236 | 37.36 | 3.58 | 0.97 | 4.54 | 41.77 | 5.89 | 85.1 |
 | Arrow IPC | 1,700,576 | 234 | 36.82 | 0.58 | 0.038 | 0.62 | 37.45 | 4.06 | 109.6 |
 
-- 样本的时间戳从 1,700,000,000 递增，另外三列依次为行号对 1000、500、2 取余。10 万行的 `elapsed` 合计 24,950,000。Protobuf 使用每列一个 packed repeated 字段，包含引用后比 AgentBuf 少约 43.4%。
-- AgentBuf 与 struct 的定长行均为 17 B。AgentBuf 的数据多 95 B，其中包含格式标记、长度和有序字段定义。专用 struct 实现已知列偏移，使用 `iter_unpack`，缺少通用 Batch 的生命周期和查询接口。
-- MessagePack 解码时已生成全部行元组，所以追加展开只需复制外层列表。比较消费者取得结果的时间应优先使用“验收至求和”列。
-- 对已有批次反复聚合时，Arrow 的原生计算优势明显。从 Python 行开始打包时，转列和逐值校验也要计时。两种使用方式的差距不同。
+## 测量边界与口径说明
 
-## 规模与数据分布
-
-下表为打包、验收和求和三步合计的中位数，单位 ms。
-
-| 数据 | AgentBuf | struct | MessagePack | Protobuf | Arrow IPC |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 100 行小整数 | 0.138 | 0.063 | 0.095 | 0.077 | 0.211 |
-| 1,000 行小整数 | 0.551 | 0.390 | 0.708 | 0.414 | 0.573 |
-| 10,000 行小整数 | 4.76 | 3.66 | 6.98 | 4.20 | 4.84 |
-| 100,000 行小整数 | 47.02 | 37.19 | 66.66 | 41.77 | 37.45 |
-| 100,000 行混合浮点 | 55.87 | 42.60 | 74.64 | 47.73 | 42.61 |
-| 100,000 行大整数 | 47.40 | 37.66 | 69.89 | 43.90 | 37.87 |
-
-混合表在小整数基础上增加一列有限 binary64。AgentBuf 全量验收从 0.57 ms 增至 4.77 ms，包含额外数据的哈希及逐行浮点检查。大整数表将前三列的起点分别改为 2⁶⁰、2³⁰、2²⁹，保留原字段类型。下表为数据和引用合计的字节数。
-
-| 10 万行 | AgentBuf | struct | MessagePack | Protobuf | Arrow IPC |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 小整数 | 1,700,332 | 1,700,235 | 1,185,041 | 961,852 | 1,700,810 |
-| 混合浮点 | 2,500,376 | 2,500,257 | 2,085,063 | 1,761,879 | 2,500,936 |
-| 大整数 | 1,700,332 | 1,700,235 | 2,100,241 | 2,000,253 | 1,700,810 |
-
-大整数样本里，AgentBuf 比 Protobuf 少约 15.0%，比 MessagePack 少约 19.0%。这只说明该组正整数对可变长度编码的影响。负数、ZigZag 编码、压缩和其他字段布局需要另测。
-
-## 可复现性与边界
-
-从项目根目录检查固化的 150 条原始记录及 30 组中位数。这两条命令只使用 Python 标准库。
-
-```sh
-uv --no-cache run --no-project python -B benchmarks/compare.py
-uv --no-cache run --no-project python -B -m unittest discover -s benchmarks -v
-```
-
-完整复跑时，uv 会为脚本安装独立的可选依赖。新结果默认写入 Git 忽略的 `benchmarks/results/latest`，可用 `--out` 另选目录。
-
-```sh
-PYTHONPATH=src uv --no-cache run --python 3.14.3 --script benchmarks/binary.py --repeats 5 &&
-uv --no-cache run --no-project python -B benchmarks/compare.py benchmarks/results/latest
-```
-
-对比前会检查文件摘要、测量代码、五轮记录、字节数、求和结果、计时关系和中位数。系统平台标识、Python 版本和依赖版本须一致。CPU 型号、供电模式和负载仍需另行核对。正数表示耗时或内存增加。工具不设自动判定性能退化的阈值，建议对明显差异在同机复测。
-
-[脚本](binary.py) · [环境与校验值](baselines/m1/metadata.json) · [逐次结果](baselines/m1/samples.csv) · [中位数](baselines/m1/medians.csv)
-
-- 5 种实现 × 6 组输入 × 5 轮。每轮以固定随机种子生成的顺序串行启动独立子进程。每个进程先预热 16 行，再测量一批。计时排除启动、导入、构造输入及预编译对照组 schema 的时间。各阶段在同一子进程内顺序执行。每次都核对全部输出和聚合值。5 次采样适合初筛，微小差异不用于排名。
-- AgentBuf 走 M1 公开 API。struct 使用标准库，MessagePack 1.2.4 使用 C 扩展，Protobuf 7.37.1 使用 upb，PyArrow 26.0.1 使用 IPC stream 和原生 sum，展开时使用 NumPy 2.5.5。对照组从同一份行列表出发，转列、打包、生成实际 bytes 和 JSON 引用均计时。
-- 对照组附加独立的基准用 JSON 引用，核对字段与单位、行数、长度和 SHA-256。生产端统一检查样本类型、整数范围和浮点有限性。接收端按各格式的类型保证补做检查。Protobuf 用 int32 存储逻辑 int8，接收端额外检查范围。MessagePack 的逐值检查使用 Python。对照适配器仅针对这些合成数据，未实现完整的 AgentBuf 协议和资源防护。表中耗时含适配器成本，不能推断各库单独序列化的速度。
-- 单独检查了每个适配器的摘要不匹配、单位错误、行数错误和重算摘要后包含 NaN 的样本，20 个负例均被拒绝。M1 核心测试 30 项通过。负例复核在计时之外进行。
-- 所有字节数都未压缩。实际没有通过管道或网络传输表数据。进程峰值包含运行时、依赖、输入、缓冲区与完整展开，测量截止最后一次展开，不能视作编解码器净内存。CSV 将 macOS 的 ru_maxrss 字节和 Linux 的 KiB 统一换为字节。本次只跑 macOS，未测文件冷/热页缓存、近 8 MiB 性能、Token 或 M4 发布候选指标。
+- 每个样本均启动独立子进程并按固定种子随机打乱每轮执行顺序（`binary.py` 在计时前先用 16 行预热；`handoff.py` 每对样本启动独立的生产者与消费者进程）。
+- `binary.py` 排除解释器启动与模块导入时间，分阶段测量打包、验收、单列求和与全表展开；`handoff.py` 同时记录各阶段耗时以及从启动生产者到消费者退出的端到端 wall time。
+- 仅 AgentBuf 走完整公共协议（`Reference` 不可变对象、防重复键与 BOM 校验、POSIX `dir_fd`/`O_NOFOLLOW`/`O_NONBLOCK` 路径防护、`0o400` + `fsync` + `os.link` 提交与 SHA-256 + 浮点有限性扫描）。对照组（`struct`、`msgpack`、`protobuf`、`arrow`、`json_rows`、`json_objects`）在基准适配器内对合成样本补做同等级范围/有限性/schema/摘要校验，并在计时外验证全部 20 组错误样本拒绝通过。
+- 所有数据均未压缩；JSON 引用消息字节数（`~205–230 B`）与二进制载荷/文件字节数（`1,740 B–17,000,040 B`）分开统计。进程峰值 RSS（`ru_maxrss`）在 CSV 中统一换算为字节（macOS 为 `bytes`，Linux 为 `KiB * 1024`），报告表格换算为 `MiB`。未测量物理磁盘 I/O、网络传输与模型 Token 开销。

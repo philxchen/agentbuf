@@ -34,15 +34,15 @@ class StorageLimitTests(unittest.TestCase):
             peak = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
-        self.assertEqual(ref.nbytes, 17_000_095)
         self.assertLess(peak, 8 * MIB)  # Regression guard against buffering the whole payload.
         wire = dump_ref(ref)
         with open_verified(root, wire, expected_schema=TIMING) as batch:
+            self.assertEqual(batch.nbytes, 17_000_040)
             self.assertEqual(len(batch), 1_000_000)
             self.assertEqual(sum(batch.column("elapsed")), 249_500_000)
             self.assertEqual(sum(batch.column("ok")), 500_000)
         print(
-            f"payload_bytes={ref.nbytes} reference_bytes={len(wire)} publish_peak_traced_bytes={peak}"
+            f"payload_bytes={batch.nbytes} reference_bytes={len(wire)} publish_peak_traced_bytes={peak}"
         )
         report_rss()
 
@@ -57,15 +57,13 @@ class StorageLimitTests(unittest.TestCase):
         for _ in range(255):
             digest.update(zeros)
         digest.update(zeros[len(BYTE_HEADER) :])
-        ref = Reference(
-            1, "ISRROW01", "boundary", BYTE, LIMIT - len(BYTE_HEADER), LIMIT, digest.hexdigest()
-        )
+        ref = Reference(1, "boundary", BYTE, LIMIT - len(BYTE_HEADER), digest.hexdigest())
         with open_verified(root, ref, expected_schema=BYTE) as batch:
             self.assertEqual(batch[-1], (0,))
         with (root / "boundary").open("ab") as stream:
             stream.write(b"\0")
         digest.update(b"\0")
-        larger = replace(ref, rows=ref.rows + 1, nbytes=LIMIT + 1, sha256=digest.hexdigest())
+        larger = replace(ref, rows=ref.rows + 1, sha256=digest.hexdigest())
         with self.assertRaises(LimitError):
             open_verified(root, larger, expected_schema=BYTE)
         with open_verified(root, larger, expected_schema=BYTE, max_bytes=None) as batch:
