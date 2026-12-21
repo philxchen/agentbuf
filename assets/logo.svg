@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <!-- Dark hexagonal backdrop for high contrast on both light and dark backgrounds -->
+  <polygon points="128,8 232,68 232,188 128,248 24,188 24,68" fill="#0F172A"/>
+
+  <!-- Outer and inner accent lines (cyan left, orange right) -->
+  <g stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M128 20 L34 74 V182 L50 191 M92 56 L48 82 V124" stroke="#00B8E6"/>
+    <path d="M128 20 L222 74 V182 L206 191 M164 56 L208 82 V124" stroke="#FF7A1A"/>
+  </g>
+
+  <!-- Abstract top node (Agent) -->
+  <polygon points="128,44 94,84 128,124" fill="#00B8E6"/>
+  <polygon points="128,44 162,84 128,124" fill="#FF7A1A"/>
+  <polygon points="128,68 142,84 128,100 114,84" fill="#0F172A"/>
+  <path d="M128 44 L162 84 L128 124 L94 84 Z M128 68 L142 84 L128 100 L114 84 Z M128 44 V68 M128 100 V124 M94 84 H114 M142 84 H162"
+        stroke="#FFFFFF" stroke-width="6" stroke-linejoin="round"/>
+
+  <!-- Stacked isometric layers (Buffer / Protocol stack) -->
+  <g stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Central base socket -->
+    <path d="M110 118 L86 132 L128 156 L170 132 L146 118 M128 136 V156" stroke="#FFFFFF"/>
+    <!-- Layer 1 -->
+    <path d="M100 108 L54 134 L94 157" stroke="#00B8E6"/>
+    <path d="M94 157 L128 176 L162 157" stroke="#FFFFFF"/>
+    <path d="M162 157 L202 134 L156 108" stroke="#FF7A1A"/>
+    <!-- Layer 2 -->
+    <path d="M66 154 L54 161 L94 184" stroke="#00B8E6"/>
+    <path d="M94 184 L128 203 L162 184" stroke="#FFFFFF"/>
+    <path d="M162 184 L202 161 L190 154" stroke="#FF7A1A"/>
+    <!-- Layer 3 -->
+    <path d="M66 181 L54 188 L94 211" stroke="#00B8E6"/>
+    <path d="M94 211 L128 230 L162 211" stroke="#FFFFFF"/>
+    <path d="M162 211 L202 188 L190 181" stroke="#FF7A1A"/>
+  </g>
+</svg>
