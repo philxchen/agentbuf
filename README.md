@@ -1,14 +1,41 @@
-# AgentBuf
+# AgentBuf: Verified Binary Exchange for Fixed-Width Numeric Tables in Python
 
 English · [简体中文](README.zh-CN.md)
 
-Exchange fixed-width numeric tables between Python tools. The producer packs rows into bytes and a small JSON reference. The consumer checks the entire batch against its own schema before it can read a single row.
+**Pass-by-reference IPC and binary table serialization for Python tools and AI agents.** A producer packs fixed-width numeric rows into canonical `ISRROW01` bytes (in memory or a hard-link-committed shared file) alongside a compact JSON `Reference`. The consumer verifies the schema, units, byte count, IEEE 754 float finiteness, and full SHA-256 digest before exposing a single row.
 
-**M5.2 · Development build 0.1.0rc2.dev0 · Python 3.11+ · macOS and Linux · Standard library + optional `agentbuf-native` C++23 extension**
+**M5.2 · Development build `0.1.0rc2.dev0` · Python 3.11–3.15 · macOS and Linux · Zero-dependency standard-library wheel (`agentbuf`) + optional C++23 accelerator (`agentbuf-native`)**
 
-Use AgentBuf when two tools share a directory or a byte channel and need to agree on field names, types, order, and units. For example, a timing tool can send measurements to a second tool that checks the units and returns only the total to a model.
+[Wire Protocol (`ISRROW01`)](PROTOCOL.md) · [M5.2 Benchmarks](benchmarks/reports/m5.2/README.md) · [Two-Process Examples](examples/) · [Repository](https://github.com/philxchen/agentbuf) · [Issues](https://github.com/philxchen/agentbuf/issues)
 
-[Wire protocol and test vectors](PROTOCOL.md) · [M5.2 benchmarks and three-tier acceleration](benchmarks/reports/m5.2/README.md)
+---
+
+## Contents
+
+- [Why AgentBuf](#why-agentbuf)
+- [Build and install locally](#build-and-install-locally)
+- [Quick start](#quick-start)
+- [Shared files on macOS and Linux](#shared-files-on-macos-and-linux)
+- [AgentBuf vs. JSON, MessagePack, Protobuf, and Arrow IPC](#agentbuf-vs-json-messagepack-protobuf-and-arrow-ipc)
+- [What the consumer checks](#what-the-consumer-checks)
+- [API at a glance](#api-at-a-glance)
+- [Limits, scope, and non-goals](#limits-scope-and-non-goals)
+- [Run the tests](#run-the-tests)
+- [Performance](#performance)
+- [FAQ](#faq)
+
+## Why AgentBuf
+
+Local Python tools and AI agent pipelines often need to pass numeric tables (benchmark timings, sensor readings, telemetry samples, evaluation metrics) across process boundaries or orchestrators. Sending large tables inline as JSON bloats message pipes, forces full-object parsing on the receiver, and risks exposing large raw arrays to an LLM context window.
+
+AgentBuf separates the **small control message** from the **binary numeric payload**:
+
+- **Pass-by-reference AI agent handoff**: The producer writes a shared binary table once and emits only a compact JSON `Reference` (~200–264 bytes). Downstream tools verify the reference independently and return only aggregate summaries or error codes to the model.
+- **Zero-dependency standard-library runtime**: The `agentbuf` wheel (`py3-none-any`) requires only Python 3.11+ with no third-party dependencies, making it straightforward to run inside isolated virtual environments and tool sandboxes.
+- **Strict schema and unit verification**: Both `read_buffer` and `open_verified` compare the message against the consumer's own `expected_schema`, checking field names, types, column order, and units (`ms` vs. `us`) before reading data.
+- **Constant-space `mmap` queries**: Files larger than 1 MiB open via read-only memory mapping. Iterating over a single column (`batch.column(...)`) or projection (`batch.scan(...)`) unpacks rows lazily in O(1) extra memory.
+- **Atomic hard-link file commits**: `publish` streams into an exclusive temporary file, switches permissions to `0o400`, calls `fsync`, and commits via `os.link` so existing target paths raise `FileExistsError` rather than silently overwriting data.
+- **Optional C++23 native acceleration**: Installing the companion `agentbuf-native` wheel speeds up packing automatically above `16,384` rows or immediately when `agentbuf.preload()` is called, while preserving byte-for-byte IEEE 754 parity.
 
 ## Build and install locally
 
@@ -24,11 +51,11 @@ uv pip install --no-index --no-deps dist/agentbuf_native-*.whl
 .venv/bin/python -I -c 'import agentbuf; print(agentbuf.__file__)'
 ```
 
-[CI](.github/workflows/ci.yml) targets CPython 3.11–3.15 on both systems. The installed package needs no third-party libraries or native AgentBuf extension. The examples and benchmarks live in this repository.
+[CI](.github/workflows/ci.yml) targets CPython 3.11–3.15 on both macOS and Linux. The installed `agentbuf` package needs no third-party libraries or native AgentBuf extension. The examples and benchmarks live in this repository.
 
 ## Quick start
 
-Run this from the repository root with [uv](https://docs.astral.sh/uv/). The example uses the source tree directly.
+Run this from the repository root with [uv](https://docs.astral.sh/uv/). The example uses the source tree directly for in-memory buffer serialization (`pack_rows` + `read_buffer`).
 
 ```sh
 PYTHONPATH=src uv --no-cache run --no-project python -B - <<'PY'
@@ -90,6 +117,21 @@ PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --r
 
 The pipes carry 229 and 264 bytes respectively. The files remain under `$root` as `batches/demo.bin` (110 bytes) and `runs/timing.bin` (17,000,095 bytes). Use a fresh directory for each run. On verification failure the consumer exits nonzero and writes the reason only to stderr. The [handoff tests](tests/test_handoff.py) cover changes to data, units, and row counts.
 
+## AgentBuf vs. JSON, MessagePack, Protobuf, and Arrow IPC
+
+The table below summarizes verified scope and measured tradeoffs on the repository's 4-column integer timing workload (Apple M4 Pro, CPython 3.14.3, uncompressed data, full consumer verification). See the [M3 two-process handoff report](benchmarks/reports/m3/README.md), [M1/M2.1 memory reports](benchmarks/README.md), and [M5.2 native dispatch report](benchmarks/reports/m5.2/README.md) for exact measurement boundaries.
+
+| Format | Runtime deps | 1M file / ref size | 1M handoff median | Consumer RSS | Built-in unit & SHA-256 check | Best fit |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| **AgentBuf (`ISRROW01`)** | Python stdlib only (optional C++23 wheel) | 17,000,095 B / 264 B | 492.14 ms (M3 pure); 274.05 ms (M5.2 auto) | 41.4 MiB | Yes (`schema_mismatch`, `digest_mismatch`, finite `d`) | Zero-dependency IPC and AI agent handoff for fixed-width numeric tables |
+| **JSON row array** | Python stdlib | 22,670,001 B / 265 B | 1,033.63 ms | 235.3 MiB | Custom envelope required | Tiny batches (`<= 100` rows), nested objects, or human inspection |
+| **JSON object array** | Python stdlib | 51,670,001 B / 268 B | 1,613.62 ms | 383.0 MiB | Custom envelope required | Self-describing records when payload size is small |
+| **MessagePack** | Third-party package | 11,848,005 B / 263 B | 856.68 ms | 195.7 MiB | Custom envelope required | Compact general-purpose binary structures at 100–10,000 rows |
+| **Protobuf** | Third-party package + codegen | 961,616 B + 236 B (100k small ints); 2,000,253 B total (100k 64-bit ints) | — | 85.3 MiB (100k mem) | Custom envelope required | Cross-language RPC with variable-length varints and optional fields |
+| **Apache Arrow IPC** | Third-party native wheels (`pyarrow`) | 17,035,712 B / 261 B | 557.83 ms | 78.2 MiB | Custom envelope required | Vectorized native analytics (`0.18–0.20 ms` two-column native sum vs. Python row loops) |
+
+When you only pass a few text conclusions or under 100 rows, plain JSON finishes faster without binary framing. When downstream analytics already run in Arrow or NumPy vectorized kernels, Arrow IPC avoids Python per-row unpacking. AgentBuf fits the gap between them: predictable fixed-width rows, minimal startup footprint, built-in unit and SHA-256 enforcement, and no external runtime dependencies.
+
 ## What the consumer checks
 
 The JSON reference carries the reference version, binary format, ordered schema, row count, byte count, and SHA-256 digest. A schema is a sequence of `(name, type_code, unit)` triples.
@@ -103,30 +145,31 @@ Integer fields require built-in `int` values in range. A `d` field also accepts 
 
 `read_buffer` and `open_verified` compare the reference with the consumer's schema, check the payload size and canonical header, then scan all rows for integrity and finite floats. A producer that switches from `ms` to `us` will trigger `StructureError` with code `schema_mismatch`, even if the digest matches the new data.
 
-**Trust boundary.** SHA-256 detects changes relative to a trusted reference. Anyone who can replace both parts can recompute the digest. Authenticate the sender separately when provenance matters.
+**Trust boundary.** SHA-256 detects changes relative to a trusted reference. Anyone who can replace both parts can recompute the digest. Authenticate the sender separately when provenance matters. Keep shared files immutable while readers have active batches open.
 
 ## API at a glance
 
 | Call | Result |
 | --- | --- |
-| `pack_rows(schema, rows)` | Consumes rows once and returns `(bytes, Reference)`. |
+| `pack_rows(schema, rows, *, max_bytes=8_388_608)` | Consumes rows once and returns `(bytes, Reference)`. |
 | `publish(root, path, schema, rows)` | Creates a new read-only file and returns a reference with a relative path. |
-| `open_verified(root, ref, expected_schema=...)` | Accepts a file reference or raw JSON. Rejects symlinks below the root and non-regular files. |
-| `dump_ref(ref)` / `parse_ref(raw)` | Converts between immutable metadata and compact UTF-8 JSON. Parsing rejects duplicate keys. |
-| `read_buffer(payload, ref, expected_schema=...)` | Accepts exact `bytes` plus a pathless `Reference` or raw JSON string or bytes. A plain dictionary raises `TypeError`. |
+| `open_verified(root, ref, *, expected_schema, max_bytes=268_435_456)` | Accepts a file reference or raw JSON. Rejects symlinks below the root and non-regular files. |
+| `dump_ref(ref)` / `parse_ref(raw, *, max_ref_bytes=131_072)` | Converts between immutable metadata and compact UTF-8 JSON. Parsing rejects duplicate keys. |
+| `read_buffer(payload, ref, *, expected_schema, max_bytes=8_388_608)` | Accepts exact `bytes` plus a pathless `Reference` or raw JSON string or bytes. A plain dictionary raises `TypeError`. |
 | `batch[i]` / `batch[start:stop]` | Returns a row tuple or a list of rows. Negative indices work. |
-| `batch.column("ms")` | Iterates over scalar values with constant extra space. |
-| `batch.scan(["id", "score"])` | Yields tuples in schema order. Use `to_list` to materialize the selection. |
+| `batch.column(name, *, start=None, stop=None)` | Iterates over scalar values with constant extra space. |
+| `batch.scan(columns=None, *, start=None, stop=None)` | Yields tuples in schema order. Use `to_list` to materialize the selection. |
 | `preload(*, required=False)` | Loads the optional `agentbuf-native` C++23 extension early for resident workers (`bool`; raises `ImportError` if missing when `required=True`). |
 
-Use `with` to close a batch. After closing, metadata and row count remain available. Reading data or resuming an unfinished iterator raises `ValueError`.
+Use `with` to close a batch. After closing, metadata and row count remain available. Reading data or resuming an unfinished iterator raises `ValueError`. All protocol errors inherit from `AgentBufError` with a stable `.code` attribute (`VersionError`, `StructureError`, `PathError`, `LimitError`, `IntegrityError`, `ValueDomainError`, `PublishCommittedError`).
 
-## Limits and scope
+## Limits, scope, and non-goals
 
 - `pack_rows` and `read_buffer` default to **8 MiB** per batch, including the header. Set `max_bytes` on each side to change the budget. Packing stops at the first excess row and raises `LimitError` without writing to disk.
 - `parse_ref` defaults to **128 KiB** of UTF-8 JSON. A schema contains 1–256 fields and occupies at most 65,536 encoded bytes.
-- Reference v1 and the little-endian `ISRROW01` layout are versioned separately. See the [fixed byte vectors](tests/vectors.py) and [validation tests](tests/test_reference.py).
+- Reference v1 and the little-endian `ISRROW01` layout are versioned separately. See the [wire protocol specification](PROTOCOL.md), [fixed byte vectors](tests/vectors.py), and [validation tests](tests/test_reference.py).
 - `open_verified` defaults to **256 MiB** per file. Set `max_bytes=None` to disable the limit. Files larger than **1 MiB** use a read-only memory mapping. Use a local filesystem with hard link support.
+- **Non-goals in v0.1**: variable-length strings, nested objects, built-in compression, network transport, cross-process authentication, and automatic retention cleanup.
 
 ## Run the tests
 
@@ -151,4 +194,22 @@ The [M4 benchmark](benchmarks/reports/m4/README.md) measures the installed packa
 
 For 100,000 timing records on an Apple M4 Pro, M2.1 cut median packing time from 39.19 ms to **14.10 ms**. Packing, verifying and summing one column took **21.31 ms** in total. For a table with an extra floating-point field, packing time fell by 9.1%. These measurements cover in-memory operations.
 
-[See the M2.1 results and a separate million-row file comparison](benchmarks/reports/m2.1/README.md) · [M2 results](benchmarks/reports/m2/README.md) · [M1 baseline and methodology](benchmarks/README.md)
+[M2.1 results and million-row file comparison](benchmarks/reports/m2.1/README.md) · [M2 results](benchmarks/reports/m2/README.md) · [M1 baseline and methodology](benchmarks/README.md)
+
+## FAQ
+
+### Why not use JSON, CSV, or `pickle` between Python tools or agents?
+
+JSON and CSV carry no built-in binary width, unit verification, or SHA-256 integrity binding, and parsing large JSON arrays inflates consumer RSS (`235–383 MiB` for 1M rows in M3 vs. `41.4 MiB` for AgentBuf). `pickle` executes arbitrary code during deserialization and is unsafe across untrusted or agent-driven boundaries. AgentBuf reads passive fixed-width bytes through strict schema and range checks.
+
+### How does AgentBuf handle missing values or NaN?
+
+`d` columns strictly reject `NaN` and `±Infinity` on both encoding and decoding (`ValueDomainError`). Represent optional or missing measurements with an explicit validity flag column such as `("score_valid", "b", "flag")` and filter placeholder rows before aggregation.
+
+### When is the optional `agentbuf-native` C++23 extension used?
+
+The core `agentbuf` wheel works standalone with zero native dependencies. If `agentbuf-native` is installed, AgentBuf keeps batches at or below `16,384` rows on the pure-Python path (avoiding `dlopen` startup cost) and lazy-loads `_native` above `16,384` rows. Long-lived worker processes can call `agentbuf.preload()` once at startup to accelerate small batches too.
+
+### How does `open_verified` defend against path traversal and symlinks?
+
+Callers supply a trusted `root` directory independently of the message. Before path normalization, `open_verified` splits the relative `path` on `/`, rejects empty segments, `.`, `..`, backslashes, and control characters, traverses directories with `O_DIRECTORY | O_NOFOLLOW`, opens the target with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, and verifies `S_ISREG` so FIFOs or device nodes cannot block the reader.

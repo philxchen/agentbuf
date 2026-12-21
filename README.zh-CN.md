@@ -1,14 +1,41 @@
-# AgentBuf
+# AgentBuf：面向 Python 工具与 AI Agent 的定长数值表二进制交接协议
 
 [English](README.md) · 简体中文
 
-AgentBuf 用于在 Python 工具之间交换定长数值表。生产者把记录打包成二进制数据和一条 JSON 引用。消费者用自己预先定义的字段和单位验收整批数据，通过后才能读取第一行。
+**零第三方依赖的 Python 定长数值表安全交接与二进制序列化库。** 生产者将定长数值记录打包为规范的 `ISRROW01` 字节（内存缓冲或硬链接提交的共享只读文件），只把一条紧凑的 JSON `Reference` 交给消费者；消费者独立核对字段名、类型、顺序、单位、字节长度、IEEE 754 有限性与全量 SHA-256 摘要后，才允许读取第一行数据。
 
-**M5.2 · 开发版 0.1.0rc2.dev0 · Python 3.11+ · macOS 和 Linux · 纯标准库 wheel + 可选 `agentbuf-native` C++23 扩展**
+**M5.2 · 开发版 `0.1.0rc2.dev0` · Python 3.11–3.15 · macOS 与 Linux · 纯标准库 wheel（`agentbuf`）+ 可选 C++23 原生加速（`agentbuf-native`）**
 
-如果两个工具共享目录或已有传输字节的通道，又需要严格核对字段名、类型、顺序和单位，就可以使用 AgentBuf。例如，计时工具把测量记录交给统计工具，后者核对单位、计算总耗时，只把汇总结果返回给模型。
+[二进制协议与固定向量](PROTOCOL.md) · [M5.2 性能与三层调度基准](benchmarks/reports/m5.2/README.zh-CN.md) · [双进程示例](examples/) · [GitHub 仓库](https://github.com/philxchen/agentbuf) · [问题反馈](https://github.com/philxchen/agentbuf/issues)
 
-[协议规范与固定向量](PROTOCOL.md) · [M5.2 性能与三层调度基准](benchmarks/reports/m5.2/README.zh-CN.md)
+---
+
+## 目录
+
+- [为什么使用 AgentBuf](#为什么使用-agentbuf)
+- [本地构建与安装](#本地构建与安装)
+- [快速上手](#快速上手)
+- [在 macOS 和 Linux 上共享文件](#在-macos-和-linux-上共享文件)
+- [与 JSON、MessagePack、Protobuf、Arrow IPC 对比](#与-jsonmessagepackprotobufarrow-ipc-对比)
+- [消费者如何验收](#消费者如何验收)
+- [API 速查](#api-速查)
+- [限制、适用范围与非目标](#限制适用范围与非目标)
+- [运行测试](#运行测试)
+- [性能](#性能)
+- [常见问题（FAQ）](#常见问题faq)
+
+## 为什么使用 AgentBuf
+
+在本地多 Agent 协作、工具进程流水线与评估脚本中，工具之间经常需要交换计时采样、传感器数据、批量指标等定长数值表。如果直接通过 JSON 管道或模型上下文传递大表，会造成传输体积膨胀、接收端反序列化内存峰值过高，也缺少单位与整批完整性约束。
+
+AgentBuf 将**轻量的控制引用**与**定长二进制表本体**分离：
+
+- **AI Agent 按引用交接（Pass-by-Reference）**：生产者将大表写入共享文件或字节通道，仅把约 200–264 字节的 JSON `Reference` 交给调度器或下游工具；消费者独立验收并按列计算后，只向模型返回汇总结果或错误码。
+- **纯 Python 标准库零依赖**：`agentbuf` wheel（`py3-none-any`）仅依赖 Python 3.11+ 标准库，不引入第三方二进制依赖，适合干净虚拟环境、沙箱工具和容器部署。
+- **字段、类型、单位与 SHA-256 强验收**：`read_buffer` 和 `open_verified` 强制由接收端传入 `expected_schema`，核对字段名、顺序、类型码和单位（例如 `ms` 改为 `us` 立即触发 `StructureError`），再完成全量摘要与浮点有限性扫描。
+- **只读 `mmap` 与 O(1) 常数空间扫描**：大于 1 MiB 的文件使用只读内存映射打开，`batch.column(...)` 与 `batch.scan(...)` 按行惰性解包，避免一次性构造整表 Python 对象。
+- **硬链接原子提交防覆盖**：`publish` 流式写入排他临时文件，落盘 `fsync` 并设为 `0o400` 只读权限后通过 `os.link` 提交，目标已存在时抛出 `FileExistsError` 而不静默覆盖。
+- **可选 C++23 三层加速调度**：安装可选包 `agentbuf-native` 后，超过 `16,384` 行或显式调用 `agentbuf.preload()` 时自动切换原生打包路径，同时保持与纯 Python 逐字节一致和 IEEE 754 次正规数精度。
 
 ## 本地构建与安装
 
@@ -24,11 +51,11 @@ uv pip install --no-index --no-deps dist/agentbuf_native-*.whl
 .venv/bin/python -I -c 'import agentbuf; print(agentbuf.__file__)'
 ```
 
-[CI](.github/workflows/ci.yml) 配置覆盖两个系统上的 CPython 3.11–3.15。安装包无需第三方库或 AgentBuf 原生扩展。示例和基准脚本保留在仓库中。
+[CI](.github/workflows/ci.yml) 配置覆盖 macOS 与 Linux 上的 CPython 3.11–3.15。安装包无需第三方库或 AgentBuf 原生扩展。示例和基准脚本保留在仓库中。
 
 ## 快速上手
 
-在仓库根目录用 [uv](https://docs.astral.sh/uv/) 运行以下示例，直接加载源码。
+在仓库根目录用 [uv](https://docs.astral.sh/uv/) 运行以下示例，直接加载源码演示内存缓冲打包与验收（`pack_rows` + `read_buffer`）。
 
 ```sh
 PYTHONPATH=src uv --no-cache run --no-project python -B - <<'PY'
@@ -90,6 +117,21 @@ PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --r
 
 两个示例分别向管道写入 229 和 264 字节的引用。共享目录 `$root` 下保留 110 字节的 `batches/demo.bin` 和 17,000,095 字节的 `runs/timing.bin`。重复演示请使用新目录。验收失败时消费者以非零状态退出，只向标准错误写入原因。可在[交接测试](tests/test_handoff.py)中查看数据、单位和行数被篡改的样本。
 
+## 与 JSON、MessagePack、Protobuf、Arrow IPC 对比
+
+下表汇总了基于 4 列整数计时样本（Apple M4 Pro、CPython 3.14.3、未压缩数据、开启完整验收检查）的实测差异与定位边界，完整条件见 [M3 双进程基准](benchmarks/reports/m3/README.md)、[M1/M2.1 内存基准](benchmarks/README.md)与 [M5.2 调度基准](benchmarks/reports/m5.2/README.zh-CN.md)。
+
+| 格式 | 运行时依赖 | 100 万行文件 / 引用体积 | 100 万行双进程中位耗时 | 消费者峰值 RSS | 内置单位与 SHA-256 验收 | 适用场景 |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| **AgentBuf（`ISRROW01`）** | Python 标准库（可选 C++23 扩展） | 17,000,095 B / 264 B | 492.14 ms（M3 纯 Python）；274.05 ms（M5.2 自动） | 41.4 MiB | 是（`schema_mismatch`、`digest_mismatch`、浮点有限性） | 零依赖 Python 工具与 AI Agent 定长数值表安全交接 |
+| **JSON 行数组** | Python 标准库 | 22,670,001 B / 265 B | 1,033.63 ms | 235.3 MiB | 需自行封装校验 | 极小批次（`<= 100` 行）、文本与嵌套结构 |
+| **JSON 对象数组** | Python 标准库 | 51,670,001 B / 268 B | 1,613.62 ms | 383.0 MiB | 需自行封装校验 | 小规模自描述记录或人工排查 |
+| **MessagePack** | 第三方包 | 11,848,005 B / 263 B | 856.68 ms | 195.7 MiB | 需自行封装校验 | 100–10,000 行通用紧凑二进制数据 |
+| **Protobuf** | 第三方包 + 代码生成 | 961,616 B + 236 B（10 万小整数）；2,000,253 B 合计（10 万 64 位大整数） | — | 85.3 MiB（10 万内存） | 需自行封装校验 | 跨语言 RPC、可变长 varint 与可选字段演进 |
+| **Apache Arrow IPC** | 第三方原生包（`pyarrow`） | 17,035,712 B / 261 B | 557.83 ms | 78.2 MiB | 需自行封装校验 | 原生列式向量计算（两列原生求和 0.18–0.20 ms，高于进程启动开销） |
+
+如果数据只有几十行或以文本结论为主，直接使用 JSON 即可；如果上下游已经在用 Arrow 或 NumPy 向量化内核，直接使用 Arrow IPC 更合适。AgentBuf 填补的是两者之间的空白：无需安装第三方依赖，即可在工具和 Agent 之间低内存、强校验地交接定长数值表。
+
 ## 消费者如何验收
 
 JSON 引用包含引用版本、二进制格式、有序字段定义、行数、字节数和 SHA-256 摘要。每个字段由 `(字段名, 类型码, 单位)` 三项组成。
@@ -103,30 +145,31 @@ JSON 引用包含引用版本、二进制格式、有序字段定义、行数、
 
 `read_buffer` 和 `open_verified` 先用消费者的字段定义核对引用，再检查总长度和规范头部，最后扫描整批数据，验证摘要和浮点值的有限性。如果生产者把单位从 `ms` 改成 `us`，即使新摘要与数据一致，仍会触发 `StructureError`，错误码为 `schema_mismatch`。
 
-**信任边界**　消费者可以用可信引用中的 SHA-256 摘要检测数据变化。能同时替换引用和数据的人也能重新计算摘要。需要确认来源时，请另行验证发送方身份。
+**信任边界**　消费者可以用可信引用中的 SHA-256 摘要检测数据变化。能同时替换引用和数据的人也能重新计算摘要。需要确认来源时，请另行验证发送方身份，并在读取期间保持共享文件不被外部截断或修改。
 
 ## API 速查
 
 | 调用 | 行为 |
 | --- | --- |
-| `pack_rows(schema, rows)` | 单遍读取记录，返回 `(bytes, Reference)`。 |
+| `pack_rows(schema, rows, *, max_bytes=8_388_608)` | 单遍读取记录，返回 `(bytes, Reference)`。 |
 | `publish(root, path, schema, rows)` | 创建只读文件，返回带相对路径的引用。 |
-| `open_verified(root, ref, expected_schema=...)` | 接受文件引用或原始 JSON，拒绝根目录以下的符号链接和非普通文件。 |
-| `dump_ref(ref)` / `parse_ref(raw)` | 在不可变引用与紧凑 UTF-8 JSON 之间转换。解析时拒绝重复键。 |
-| `read_buffer(payload, ref, expected_schema=...)` | 数据必须是内置 `bytes`。引用支持不带路径的 `Reference` 或原始 JSON 字符串、字节串。直接传字典会触发 `TypeError`。 |
+| `open_verified(root, ref, *, expected_schema, max_bytes=268_435_456)` | 接受文件引用或原始 JSON，拒绝根目录以下的符号链接和非普通文件。 |
+| `dump_ref(ref)` / `parse_ref(raw, *, max_ref_bytes=131_072)` | 在不可变引用与紧凑 UTF-8 JSON 之间转换。解析时拒绝重复键。 |
+| `read_buffer(payload, ref, *, expected_schema, max_bytes=8_388_608)` | 数据必须是内置 `bytes`。引用支持不带路径的 `Reference` 或原始 JSON 字符串、字节串。直接传字典会触发 `TypeError`。 |
 | `batch[i]` / `batch[start:stop]` | 返回单行元组或多行列表，支持负下标。 |
-| `batch.column("ms")` | 逐个返回单列标量，额外空间为常数级。 |
-| `batch.scan(["id", "score"])` | 按字段原顺序逐行返回元组。需要列表时使用 `to_list`。 |
+| `batch.column(name, *, start=None, stop=None)` | 逐个返回单列标量，额外空间为常数级。 |
+| `batch.scan(columns=None, *, start=None, stop=None)` | 按字段原顺序逐行返回元组。需要列表时使用 `to_list`。 |
 | `preload(*, required=False)` | 供常驻 worker 预加载可选 C++23 包 `agentbuf-native`（返回 `bool`；缺失且 `required=True` 时抛出 `ImportError`）。 |
 
-建议用 `with` 管理批次。关闭后仍可读取元数据和行数，读取数据或继续未结束的迭代器会触发 `ValueError`。
+建议用 `with` 管理批次。关闭后仍可读取元数据和行数，读取数据或继续未结束的迭代器会触发 `ValueError`。所有协议异常统一继承自 `AgentBufError` 并携带 `.code`（`VersionError`、`StructureError`、`PathError`、`LimitError`、`IntegrityError`、`ValueDomainError`、`PublishCommittedError`）。
 
-## 限制和适用范围
+## 限制、适用范围与非目标
 
 - `pack_rows` 和 `read_buffer` 默认每批最多 **8 MiB**，包含头部。双方可分别用 `max_bytes` 调整预算。打包读到第一条超限记录时立即抛出 `LimitError`，不会落盘。
 - `parse_ref` 默认最多接受 **128 KiB** 的 UTF-8 JSON。字段数为 1 至 256 个，字段定义编码后最多 65,536 字节。
-- 引用 v1 与小端二进制布局 `ISRROW01` 独立版本化。可查阅[固定字节向量](tests/vectors.py)和[验收测试](tests/test_reference.py)。
+- 引用 v1 与小端二进制布局 `ISRROW01` 独立版本化。可查阅[协议规范](PROTOCOL.md)、[固定字节向量](tests/vectors.py)和[验收测试](tests/test_reference.py)。
 - `open_verified` 默认每个文件最多 **256 MiB**，传入 `max_bytes=None` 可取消限制。超过 **1 MiB** 时使用只读内存映射。发布需要支持硬链接的本地文件系统。
+- **v0.1 非目标**：变长字符串、嵌套对象、内置压缩、网络拉取、发送方身份鉴权及共享文件自动过期清理。
 
 ## 运行测试
 
@@ -152,3 +195,21 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 在 Apple M4 Pro 上，M2.1 对 10 万条计时记录的打包中位耗时从 39.19 ms 降至 **14.10 ms**，打包、验收和单列求和总耗时为 **21.31 ms**。增加一个浮点字段后，打包耗时较 M2 下降 9.1%。这些数字仅计内存操作。
 
 [M2.1 跨格式结果与百万行文件补测](benchmarks/reports/m2.1/README.md) · [M2 复测](benchmarks/reports/m2/README.md) · [M1 基线与测量方法](benchmarks/RESULTS.zh-CN.md)
+
+## 常见问题（FAQ）
+
+### 为什么不直接在工具或 Agent 之间传 JSON、CSV 或 `pickle`？
+
+JSON 和 CSV 没有内建的定长二进制边界、单位校验或 SHA-256 绑定，接收端解析 100 万行 JSON 数组时消费者峰值 RSS 高达 `235–383 MiB`（M3 基准中 AgentBuf 为 `41.4 MiB`）。`pickle` 在反序列化时会执行任意对象构造代码，不适合跨工具边界。AgentBuf 只在严格字段与范围校验后读取被动定长数值字节。
+
+### 如何表示缺失值或 NaN？
+
+`d` 列在编码与解码时都严格拒绝 `NaN` 和 `±Infinity`（`ValueDomainError`）。缺失值应使用独立的有效性标志列（例如 `("score_valid", "b", "flag")`），由上层统计逻辑过滤占位行。
+
+### 可选的 `agentbuf-native` C++23 扩展何时生效？
+
+`agentbuf` 纯 Python wheel 无需任何原生依赖即可完整运行。当系统中同时安装了 `agentbuf-native` 时，`16,384` 行及以下批次仍走纯 Python 以免除 `dlopen` 启动开销；超过 `16,384` 行自动懒加载 `_native`，常驻进程也可在启动时调用 `agentbuf.preload()` 预加载。
+
+### `open_verified` 如何防御路径穿越与符号链接攻击？
+
+调用方必须独立指定可信 `root` 目录。`open_verified` 在任何路径规范化之前先按 `/` 切分相对 `path`，拒绝空段、`.`、`..`、反斜杠与控制字符，逐级以 `O_DIRECTORY | O_NOFOLLOW` 打开目录，再以 `O_RDONLY | O_NOFOLLOW | O_NONBLOCK` 打开目标并检验 `S_ISREG`，防止 FIFO 命名管道或设备文件阻塞读端。

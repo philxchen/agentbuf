@@ -1,0 +1,32 @@
+{
+  "started_utc": "2026-12-21T01:07:36.670820+00:00",
+  "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "cpu": "Apple M4 Pro",
+  "python": "CPython 3.14.3",
+  "packages": {
+    "numpy": "2.5.5",
+    "msgpack": "1.2.4",
+    "pyarrow": "26.0.1"
+  },
+  "revision": "342d93e25bdb031e9f0a95be17ed8be70b465266",
+  "sources": {
+    "benchmarks/binary.py": "3b34faced6875e88134d6453d22cf1ee98767446f268a9bb62f7a768b0ac734f",
+    "benchmarks/handoff_worker.py": "097e4804ac7024a2a1da87e2bc5406a6708b21dbae51f154124f0e2866ed9712",
+    "benchmarks/handoff.py": "22105d827474e279b792c238e7848db9d1975f2815ee2aa5b553897354e153e8",
+    "src/agentbuf/__init__.py": "ec228ee24e57e05df07535cf65090a26343d5905f8498346a01fd0df16eb1ea0",
+    "src/agentbuf/batch.py": "a340fdd6f5df68e96a09c5d5d22656a09a3cb3715cd5f8d52c69eed137ca4dbc",
+    "src/agentbuf/buffer.py": "e394f02a5c642a3bfbba3e3e7ea949f81d82b078b48d7c3419ec46501b5c9750",
+    "src/agentbuf/codec.py": "7e99bd7e469cb7d98ef2bb2f64b35358fd5fe21f9be5e62023d82f569789d742",
+    "src/agentbuf/errors.py": "c00c165eaea770d7c26ccc34ed3df8074a208e27cff0a6f9638c1b3357cbf710",
+    "src/agentbuf/reference.py": "280ab21f72a96d94ce8bc8edf1aae21204a4957886d827634b861a515b43b50e",
+    "src/agentbuf/storage.py": "cab21e7cb470e0fc00cd5de2e60f44be32bf38d9a0d804bbbe6fc4d2bac69695"
+  },
+  "rounds": 5,
+  "seed": 42,
+  "cache": "immediate read after publication, OS cache uncontrolled",
+  "files": {
+    "samples.csv": "2b2ef595657506f6f9cb9a04b493800631351a078d95a84a662a2ba5e96302a0",
+    "medians.csv": "4b719e9ce30a2e84bf7cab81c0027afbe7842a55f7edb2f5741fbbb83ede3914"
+  },
+  "finished_utc": "2026-12-21T01:08:06.794076+00:00"
+}

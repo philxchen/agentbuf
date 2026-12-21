@@ -46,14 +46,9 @@ def compiler_command() -> tuple[str, list[str]]:
     return compiler, flags
 
 
-def _meta() -> tuple[str, str, str, str]:
-    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
-    return (
-        project["name"],
-        project["version"],
-        project["description"],
-        project["requires-python"],
-    )
+def _meta() -> dict[str, object]:
+    """Load PEP 621 project metadata from native/pyproject.toml."""
+    return tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
 
 
 def _tags() -> tuple[str, str, str]:
@@ -83,16 +78,28 @@ def _compile(out_path: Path) -> None:
     )
 
 
-def _write_dist_info(target: Path, name: str, version: str, desc: str, req_py: str) -> str:
+def _write_dist_info(target: Path, project: dict[str, object]) -> str:
     py, abi, plat = _tags()
+    name = str(project["name"])
+    version = str(project["version"])
     dist_info = f"{name.replace('-', '_')}-{version}.dist-info"
     info_dir = target / dist_info
     info_dir.mkdir(parents=True, exist_ok=True)
-    (info_dir / "METADATA").write_text(
-        f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
-        f"Summary: {desc}\nRequires-Python: {req_py}\n",
-        encoding="utf-8",
-    )
+    lines = [
+        "Metadata-Version: 2.1",
+        f"Name: {name}",
+        f"Version: {version}",
+        f"Summary: {project['description']}",
+    ]
+    keywords = project.get("keywords", [])
+    if keywords:
+        lines.append(f"Keywords: {','.join(keywords)}")
+    lines.append(f"Requires-Python: {project['requires-python']}")
+    for classifier in project.get("classifiers", []):
+        lines.append(f"Classifier: {classifier}")
+    for label, url in project.get("urls", {}).items():
+        lines.append(f"Project-URL: {label}, {url}")
+    (info_dir / "METADATA").write_text("\n".join(lines) + "\n", encoding="utf-8")
     (info_dir / "WHEEL").write_text(
         "Wheel-Version: 1.0\nGenerator: agentbuf-native\n"
         f"Root-Is-Purelib: false\nTag: {py}-{abi}-{plat}\n",
@@ -111,12 +118,13 @@ def get_requires_for_build_wheel(config_settings=None):
 
 
 def prepare_metadata_for_build_wheel(metadata_directory, config_settings=None):
-    name, version, desc, req_py = _meta()
-    return _write_dist_info(Path(metadata_directory), name, version, desc, req_py)
+    return _write_dist_info(Path(metadata_directory), _meta())
 
 
 def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
-    name, version, desc, req_py = _meta()
+    project = _meta()
+    name = str(project["name"])
+    version = str(project["version"])
     py, abi, plat = _tags()
     wheel_name = f"{name.replace('-', '_')}-{version}-{py}-{abi}-{plat}.whl"
     out_dir = Path(wheel_directory)
@@ -130,7 +138,7 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
         shutil.copyfile(SRC / "agentbuf_native/__init__.py", pkg / "__init__.py")
         ext_name = "_native" + (sysconfig.get_config_var("EXT_SUFFIX") or ".so")
         _compile(pkg / ext_name)
-        dist_info = _write_dist_info(stage, name, version, desc, req_py)
+        dist_info = _write_dist_info(stage, project)
 
         records = []
         with zipfile.ZipFile(wheel_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
