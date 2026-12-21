@@ -1,4 +1,4 @@
-"""Reject incomplete or inconsistent measurements even after CSV hashes are refreshed."""
+"""Reject incomplete or inconsistent handoff measurements even after CSV hashes are refreshed."""
 
 import json
 import tempfile
@@ -11,7 +11,7 @@ from audit_handoff import ARCHIVE, audit, digest, sources
 class HandoffAuditTests(unittest.TestCase):
     def test_archives(self):
         first, rows = audit(ARCHIVE)
-        repeat, rerun = audit(ARCHIVE / "repeat")
+        repeat, rerun = audit(ARCHIVE.with_name("repeat"))
         for key in ("revision", "platform", "cpu", "python", "packages"):
             self.assertEqual(first[key], repeat[key])
         self.assertEqual(len(rows), 20)

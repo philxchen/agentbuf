@@ -4,9 +4,9 @@
 
 **零第三方依赖的 Python 定长数值表安全交接与二进制序列化库。** 生产者将定长数值记录打包为规范的 `AGBUF001` 字节（固定 40 字节头部 + 连续小端行数据，内存缓冲或硬链接提交的共享只读文件），只把一条紧凑的 5 键 JSON `Reference` 交给消费者；消费者独立核对字段名、类型、顺序、单位、字节长度、IEEE 754 有限性与全量 SHA-256 摘要后，才允许读取第一行数据。
 
-**M5.2 · 开发版 `0.1.0rc2.dev0` · Python 3.11–3.15 · macOS 与 Linux · 纯标准库 wheel（`agentbuf`）+ 可选 C++23 原生加速（`agentbuf-native`）**
+**开发版 `0.1.0rc2.dev0` · Python 3.11–3.15 · macOS 与 Linux · 纯标准库 wheel（`agentbuf`）+ 可选 C++23 原生加速（`agentbuf-native`）**
 
-[规范线协议与固定向量（AGBUF001）](PROTOCOL.md) · [AGBUF001 跨格式基准](benchmarks/reports/agbuf001-cross-format/README.zh-CN.md) · [M5.2 调度基准](benchmarks/reports/m5.2/README.zh-CN.md) · [双进程示例](examples/) · [开源许可证（Apache-2.0）](LICENSE) · [GitHub 仓库](https://github.com/philxchen/agentbuf) · [问题反馈](https://github.com/philxchen/agentbuf/issues)
+[规范线协议与固定向量（AGBUF001）](PROTOCOL.md) · [AGBUF001 跨格式基准](benchmarks/reports/agbuf001-cross-format/README.zh-CN.md) · [Agent 与系统消融报告](benchmarks/reports/agbuf001-ablation/README.zh-CN.md) · [性能基准总览](benchmarks/README.zh-CN.md) · [双进程示例](examples/) · [开源许可证（Apache-2.0）](LICENSE) · [GitHub 仓库](https://github.com/philxchen/agentbuf) · [问题反馈](https://github.com/philxchen/agentbuf/issues)
 
 ---
 
@@ -31,7 +31,7 @@
 
 AgentBuf 将**轻量的控制引用**与**定长二进制表本体**分离：
 
-- **AI Agent 按引用交接（Pass-by-Reference）**：生产者将大表写入共享文件或字节通道，仅把约 178–222 字节的 5 键 JSON `Reference` 交给调度器或下游工具；消费者独立验收并按列计算后，只向模型返回汇总结果或错误码。
+- **AI Agent 按引用交接（Pass-by-Reference）**：生产者将大表写入共享文件或字节通道，仅把约 178–222 字节的 5 键 JSON `Reference` 交给调度器或下游工具；消费者独立验收并按列计算后，只向模型返回汇总结果或错误码。在 `10,000–1,000,000` 行 4 列计时表上，传递 `207–222 B` 引用相比内联 CSV / JSON 对象数组可将上下文负载字节数降低 **`99.900%–99.999%`** / **`99.960%–100.000%`**，并在 24 组对抗向量中实现 **`24/24`（`100.0%`）** 拦截（对比朴素内联 CSV `3/16` `18.8%`、朴素内联 JSON `2/16` `12.5%` 与朴素引用 JSON `2/8` `25.0%`）。
 - **纯 Python 标准库零依赖**：`agentbuf` wheel（`py3-none-any`）仅依赖 Python 3.11+ 标准库，不引入第三方二进制依赖，适合干净虚拟环境、沙箱工具和容器部署。
 - **字段、类型、单位与 SHA-256 强验收**：`read_buffer` 和 `open_verified` 强制由接收端传入 `expected_schema`，核对字段名、顺序、类型码和单位（例如 `ms` 改为 `us` 立即触发 `StructureError`），再完成全量摘要与浮点有限性扫描。
 - **只读 `mmap` 与 O(1) 常数空间扫描**：大于 1 MiB 的文件使用只读内存映射打开，`batch.column(...)` 与 `batch.scan(...)` 按行惰性解包，避免一次性构造整表 Python 对象。
@@ -120,7 +120,7 @@ PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --r
 
 ## 与 JSON、MessagePack、Protobuf、Arrow IPC 对比
 
-下表汇总了基于 4 列整数计时样本的最新实测对比（Apple M4 Pro、CPython 3.14.3、未压缩数据、开启完整验收检查，基于规范线协议 `AGBUF001` 与 5 键 `version: 1` 引用），完整条件见 [AGBUF001 跨格式报告](benchmarks/reports/agbuf001-cross-format/README.zh-CN.md)、[历史 M5.2 跨格式基准](benchmarks/reports/m5.2-cross-format/README.zh-CN.md)、[M5.2 调度基准](benchmarks/reports/m5.2/README.zh-CN.md)、[M3 双进程基准](benchmarks/reports/m3/README.md)与 [M1/M2.1 内存基准](benchmarks/README.md)。
+下表汇总了基于 4 列整数计时样本的最新实测对比（Apple M4 Pro、CPython 3.14.3、未压缩数据、开启完整验收检查，基于规范线协议 `AGBUF001` 与 5 键 `version: 1` 引用），完整条件见 [AGBUF001 跨格式报告](benchmarks/reports/agbuf001-cross-format/README.zh-CN.md) 与 [性能基准总览](benchmarks/README.zh-CN.md)。
 
 | 格式 | 运行时依赖 | 100 万行文件 / 引用体积 | 100 万行双进程中位耗时 | 消费者峰值 RSS | 内置单位与 SHA-256 验收 | 适用场景 |
 | --- | --- | ---: | ---: | ---: | --- | --- |
@@ -185,9 +185,14 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 
 ## 性能
 
-[AGBUF001 跨格式基准](benchmarks/reports/agbuf001-cross-format/README.zh-CN.md)基于固化后的规范线协议与最小 TCB 重跑了完整 `binary.py` 与 `handoff.py` 矩阵（Apple M4 Pro、CPython 3.14.3，每组 10 轮）。在 10 万行小整数内存测试（打包、验收与单列求和）中，AgentBuf 纯 Python 耗时 **18.295 ms**、自动原生耗时 **9.489 ms**，快于 `struct`（`38.864 ms`）、Arrow IPC（`40.124 ms`）、Protobuf（`44.174 ms`）和 MessagePack（`71.321 ms`）；在 100 万行双进程文件交接中，AgentBuf 端到端耗时 **414.74 ms**（纯 Python）与 **310.47 ms**（自动原生），快于 Arrow IPC（`660.95 ms`）、MessagePack（`900.40 ms`）、JSON 行数组（`1,067.96 ms`）与 JSON 对象数组（`1,624.11 ms`）。
+[AGBUF001 跨格式基准](benchmarks/reports/agbuf001-cross-format/README.zh-CN.md)基于固化后的规范线协议与最小 TCB 跑完了完整 `binary.py` 与 `handoff.py` 矩阵（Apple M4 Pro、CPython 3.14.3，每组 10 轮）。在 10 万行小整数内存测试（打包、验收与单列求和）中，AgentBuf 纯 Python 耗时 **18.295 ms**、自动原生耗时 **9.489 ms**，快于 `struct`（`38.864 ms`）、Arrow IPC（`40.124 ms`）、Protobuf（`44.174 ms`）和 MessagePack（`71.321 ms`）；在 100 万行双进程文件交接中，AgentBuf 端到端耗时 **414.74 ms**（纯 Python）与 **310.47 ms**（自动原生），快于 Arrow IPC（`660.95 ms`）、MessagePack（`900.40 ms`）、JSON 行数组（`1,067.96 ms`）与 JSON 对象数组（`1,624.11 ms`）。
 
-历史 `ISRROW01` 基准归档保留供对照：[M5.2 跨格式基准](benchmarks/reports/m5.2-cross-format/README.zh-CN.md)、[M5.2 调度基准](benchmarks/reports/m5.2/README.zh-CN.md)、[M4.2 消融实验](benchmarks/reports/m4.2/README.md)、[M4 安装包基准](benchmarks/reports/m4/README.md)、[M3 双进程基准](benchmarks/reports/m3/README.md)、[M2.1 / M2 基准](benchmarks/reports/m2.1/README.md)与 [M1 基线与测量方法](benchmarks/RESULTS.zh-CN.md)。需要控制内存时使用 `column` 或 `scan`；连续切片和 `to_list` 直接解包为列表，会一次性分配所选的全部行。
+消融基准、主机抖动审计与复现命令见 [benchmarks/README.zh-CN.md](benchmarks/README.zh-CN.md) 与 [AGBUF001 Agent 与系统微基准消融报告](benchmarks/reports/agbuf001-ablation/README.zh-CN.md)：
+
+- **`publish()` 耗时构成（`auto` 原生 vs. 纯 Python）**：10 万行 `small`（`auto`，`3.0667 ms`）中行编码占 `49.5%`（`1.5191 ms`）、SHA-256 占 `17.9%`（`0.5477 ms`）、`fchmod`+`fsync`+`close` 占 `11.4%`（`0.3493 ms`）、`os.link`+`unlink` 占 `10.9%`（`0.3347 ms`）、写入刷新占 `6.1%`（`0.1862 ms`），而纯 Python 下行编码占比达 `94.1%`（总计 `12.8851 ms`）；100 万行（`auto`，`22.7650 ms`）下编码（`67.6%`）与 SHA-256（`23.0%`）占主体（`fsync` `1.2%`、`link` `1.4%`）；100 行小文件（`0.5218 ms`）则由 POSIX 元数据（`59.4%` 硬链接 + `15.0%` `fsync` + `15.6%` 写入）主导。10 万行 `mixed` 下 C++23 `all_finite_doubles` 将浮点校验从 `3.0305 ms` 降至 `0.0271 ms`（**112×**）。
+- **冷启动子进程 vs. 常驻进程（`auto`）**：在 `100–100,000` 行双进程冷启动文件交接中，Python 启动、模块导入与管道帧占端到端总耗时的 `78.4%–98.0%`（`66.97–83.636 ms` vs. 常驻进程 `1.098–13.905 ms`，提速 **6.0×–61.0×**；100 万行 `159.667 ms` vs. `88.659 ms`）。
+
+需要控制内存时使用 `column` 或 `scan`；连续切片和 `to_list` 直接解包为列表，会一次性分配所选的全部行。
 
 ## 常见问题（FAQ）
 

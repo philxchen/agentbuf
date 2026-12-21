@@ -1,0 +1,595 @@
+{
+  "ablation": {
+    "micro_ablation": {
+      "meta": {
+        "timestamp_utc": "2026-12-21T12:32:59.910713+00:00",
+        "cpu": "Apple M4 Pro",
+        "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+        "machine": "arm64",
+        "python": "CPython 3.14.3",
+        "native_compiler": "clang++: Apple clang version 21.0.0 (clang-2100.5.3.3)",
+        "revision": "de7e33c62d00477b4c6b1ae3f1102c5e7ef62baf",
+        "rounds": 5,
+        "warmup_rounds": 1,
+        "concurrency_rounds": 3,
+        "seed": 2026,
+        "modes": [
+          "pure",
+          "auto",
+          "resident"
+        ],
+        "pinned_cpu": null,
+        "page_size_B": 16384,
+        "host_stability": {
+          "stages": {
+            "cpu_count": 14,
+            "loadavg_after": [
+              6.9638671875,
+              4.67138671875,
+              3.9619140625
+            ],
+            "steal_supported": false,
+            "steal_ticks": null,
+            "total_ticks": null,
+            "steal_pct": null
+          },
+          "ipc": {
+            "cpu_count": 14,
+            "loadavg_after": [
+              6.9638671875,
+              4.67138671875,
+              3.9619140625
+            ],
+            "steal_supported": false,
+            "steal_ticks": null,
+            "total_ticks": null,
+            "steal_pct": null
+          },
+          "concurrency": {
+            "cpu_count": 14,
+            "loadavg_after": [
+              6.9638671875,
+              4.67138671875,
+              3.9619140625
+            ],
+            "steal_supported": false,
+            "steal_ticks": null,
+            "total_ticks": null,
+            "steal_pct": null
+          }
+        }
+      },
+      "stage_iqrs": [
+        {
+          "mode": "auto",
+          "kind": "mixed",
+          "rows": 100000,
+          "depth": 2,
+          "pack_iqr_pct": 7.48,
+          "read_iqr_pct": 5.62,
+          "publish_iqr_pct": 10.55,
+          "open_warm_iqr_pct": 4.57
+        },
+        {
+          "mode": "auto",
+          "kind": "small",
+          "rows": 100,
+          "depth": 2,
+          "pack_iqr_pct": 13.08,
+          "read_iqr_pct": 10.03,
+          "publish_iqr_pct": 3.66,
+          "open_warm_iqr_pct": 11.6
+        },
+        {
+          "mode": "auto",
+          "kind": "small",
+          "rows": 10000,
+          "depth": 1,
+          "pack_iqr_pct": 2.39,
+          "read_iqr_pct": 6.67,
+          "publish_iqr_pct": 4.89,
+          "open_warm_iqr_pct": 5.43
+        },
+        {
+          "mode": "auto",
+          "kind": "small",
+          "rows": 10000,
+          "depth": 2,
+          "pack_iqr_pct": 0.95,
+          "read_iqr_pct": 23.0,
+          "publish_iqr_pct": 5.08,
+          "open_warm_iqr_pct": 5.77
+        },
+        {
+          "mode": "auto",
+          "kind": "small",
+          "rows": 10000,
+          "depth": 5,
+          "pack_iqr_pct": 7.26,
+          "read_iqr_pct": 2.8,
+          "publish_iqr_pct": 3.57,
+          "open_warm_iqr_pct": 10.49
+        },
+        {
+          "mode": "auto",
+          "kind": "small",
+          "rows": 100000,
+          "depth": 2,
+          "pack_iqr_pct": 8.1,
+          "read_iqr_pct": 7.45,
+          "publish_iqr_pct": 2.09,
+          "open_warm_iqr_pct": 4.63
+        },
+        {
+          "mode": "auto",
+          "kind": "small",
+          "rows": 1000000,
+          "depth": 2,
+          "pack_iqr_pct": 4.53,
+          "read_iqr_pct": 3.49,
+          "publish_iqr_pct": 2.83,
+          "open_warm_iqr_pct": 3.35
+        },
+        {
+          "mode": "pure",
+          "kind": "mixed",
+          "rows": 100000,
+          "depth": 2,
+          "pack_iqr_pct": 1.16,
+          "read_iqr_pct": 3.53,
+          "publish_iqr_pct": 0.68,
+          "open_warm_iqr_pct": 5.37
+        },
+        {
+          "mode": "pure",
+          "kind": "small",
+          "rows": 100,
+          "depth": 2,
+          "pack_iqr_pct": 0.35,
+          "read_iqr_pct": 0.97,
+          "publish_iqr_pct": 1.23,
+          "open_warm_iqr_pct": 17.18
+        },
+        {
+          "mode": "pure",
+          "kind": "small",
+          "rows": 10000,
+          "depth": 1,
+          "pack_iqr_pct": 7.51,
+          "read_iqr_pct": 8.42,
+          "publish_iqr_pct": 7.34,
+          "open_warm_iqr_pct": 20.9
+        },
+        {
+          "mode": "pure",
+          "kind": "small",
+          "rows": 10000,
+          "depth": 2,
+          "pack_iqr_pct": 1.94,
+          "read_iqr_pct": 18.97,
+          "publish_iqr_pct": 5.68,
+          "open_warm_iqr_pct": 8.21
+        },
+        {
+          "mode": "pure",
+          "kind": "small",
+          "rows": 10000,
+          "depth": 5,
+          "pack_iqr_pct": 2.65,
+          "read_iqr_pct": 6.64,
+          "publish_iqr_pct": 5.48,
+          "open_warm_iqr_pct": 9.66
+        },
+        {
+          "mode": "pure",
+          "kind": "small",
+          "rows": 100000,
+          "depth": 2,
+          "pack_iqr_pct": 0.29,
+          "read_iqr_pct": 5.19,
+          "publish_iqr_pct": 0.16,
+          "open_warm_iqr_pct": 0.78
+        },
+        {
+          "mode": "pure",
+          "kind": "small",
+          "rows": 1000000,
+          "depth": 2,
+          "pack_iqr_pct": 0.7,
+          "read_iqr_pct": 1.27,
+          "publish_iqr_pct": 0.92,
+          "open_warm_iqr_pct": 1.92
+        },
+        {
+          "mode": "resident",
+          "kind": "mixed",
+          "rows": 100000,
+          "depth": 2,
+          "pack_iqr_pct": 5.08,
+          "read_iqr_pct": 7.35,
+          "publish_iqr_pct": 17.92,
+          "open_warm_iqr_pct": 4.28
+        },
+        {
+          "mode": "resident",
+          "kind": "small",
+          "rows": 100,
+          "depth": 2,
+          "pack_iqr_pct": 12.36,
+          "read_iqr_pct": 14.08,
+          "publish_iqr_pct": 5.07,
+          "open_warm_iqr_pct": 19.51
+        },
+        {
+          "mode": "resident",
+          "kind": "small",
+          "rows": 10000,
+          "depth": 1,
+          "pack_iqr_pct": 7.05,
+          "read_iqr_pct": 4.89,
+          "publish_iqr_pct": 5.18,
+          "open_warm_iqr_pct": 1.91
+        },
+        {
+          "mode": "resident",
+          "kind": "small",
+          "rows": 10000,
+          "depth": 2,
+          "pack_iqr_pct": 12.66,
+          "read_iqr_pct": 0.71,
+          "publish_iqr_pct": 0.28,
+          "open_warm_iqr_pct": 28.13
+        },
+        {
+          "mode": "resident",
+          "kind": "small",
+          "rows": 10000,
+          "depth": 5,
+          "pack_iqr_pct": 10.9,
+          "read_iqr_pct": 7.64,
+          "publish_iqr_pct": 10.48,
+          "open_warm_iqr_pct": 18.17
+        },
+        {
+          "mode": "resident",
+          "kind": "small",
+          "rows": 100000,
+          "depth": 2,
+          "pack_iqr_pct": 12.54,
+          "read_iqr_pct": 8.76,
+          "publish_iqr_pct": 6.4,
+          "open_warm_iqr_pct": 2.34
+        },
+        {
+          "mode": "resident",
+          "kind": "small",
+          "rows": 1000000,
+          "depth": 2,
+          "pack_iqr_pct": 2.56,
+          "read_iqr_pct": 2.09,
+          "publish_iqr_pct": 4.02,
+          "open_warm_iqr_pct": 3.39
+        }
+      ],
+      "paired_100k": [
+        {
+          "kind": "small",
+          "rows": 100000,
+          "pure_pack_ms": 11.8381,
+          "pure_read_ms": 0.5778,
+          "auto_pack_ms": 2.0116,
+          "auto_read_ms": 0.5415,
+          "resident_pack_ms": 2.2899,
+          "resident_read_ms": 0.5705
+        },
+        {
+          "kind": "mixed",
+          "rows": 100000,
+          "pure_pack_ms": 25.3268,
+          "pure_read_ms": 3.9191,
+          "auto_pack_ms": 2.4422,
+          "auto_read_ms": 0.828,
+          "resident_pack_ms": 2.3427,
+          "resident_read_ms": 0.8226
+        }
+      ]
+    },
+    "agent-ablation-pure": {
+      "meta": {
+        "timestamp_utc": "2026-12-21T12:31:17.995080+00:00",
+        "cpu": "Apple M4 Pro",
+        "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+        "python": "CPython 3.14.3",
+        "native_available": false,
+        "revision": "de7e33c62d00477b4c6b1ae3f1102c5e7ef62baf",
+        "mode": "offline",
+        "warmup_rounds": 1,
+        "pinned_cpu": null,
+        "host_stability": {
+          "cpu_count": 14,
+          "loadavg_after": [
+            3.85986328125,
+            3.89111328125,
+            3.65087890625
+          ],
+          "steal_supported": false,
+          "steal_ticks": null,
+          "total_ticks": null,
+          "steal_pct": null
+        },
+        "note": "Offline mode empirically measures context UTF-8 bytes, lexemes, optional tiktoken BPE tokens if installed, 24-case anomaly interception rate, and local tool-pipeline latency. Live LLM hallucination rate and API token/latency require --mode llm with API credentials."
+      },
+      "pipeline_iqrs": [
+        {
+          "rows": 100,
+          "mode": "inline_csv",
+          "total_ms": 0.104,
+          "total_iqr_pct": 20.71
+        },
+        {
+          "rows": 100,
+          "mode": "inline_json_rows",
+          "total_ms": 0.047,
+          "total_iqr_pct": 41.22
+        },
+        {
+          "rows": 100,
+          "mode": "inline_json_objects",
+          "total_ms": 0.092,
+          "total_iqr_pct": 9.19
+        },
+        {
+          "rows": 100,
+          "mode": "agentbuf_buffer",
+          "total_ms": 0.106,
+          "total_iqr_pct": 62.71
+        },
+        {
+          "rows": 100,
+          "mode": "agentbuf_file",
+          "total_ms": 0.733,
+          "total_iqr_pct": 13.79
+        },
+        {
+          "rows": 1000,
+          "mode": "inline_csv",
+          "total_ms": 0.824,
+          "total_iqr_pct": 2.11
+        },
+        {
+          "rows": 1000,
+          "mode": "inline_json_rows",
+          "total_ms": 0.357,
+          "total_iqr_pct": 6.35
+        },
+        {
+          "rows": 1000,
+          "mode": "inline_json_objects",
+          "total_ms": 0.698,
+          "total_iqr_pct": 8.21
+        },
+        {
+          "rows": 1000,
+          "mode": "agentbuf_buffer",
+          "total_ms": 0.276,
+          "total_iqr_pct": 28.69
+        },
+        {
+          "rows": 1000,
+          "mode": "agentbuf_file",
+          "total_ms": 0.927,
+          "total_iqr_pct": 12.11
+        },
+        {
+          "rows": 10000,
+          "mode": "inline_csv",
+          "total_ms": 7.622,
+          "total_iqr_pct": 0.67
+        },
+        {
+          "rows": 10000,
+          "mode": "inline_json_rows",
+          "total_ms": 2.795,
+          "total_iqr_pct": 2.1
+        },
+        {
+          "rows": 10000,
+          "mode": "inline_json_objects",
+          "total_ms": 6.82,
+          "total_iqr_pct": 1.71
+        },
+        {
+          "rows": 10000,
+          "mode": "agentbuf_buffer",
+          "total_ms": 1.756,
+          "total_iqr_pct": 2.5
+        },
+        {
+          "rows": 10000,
+          "mode": "agentbuf_file",
+          "total_ms": 2.457,
+          "total_iqr_pct": 4.25
+        },
+        {
+          "rows": 100000,
+          "mode": "inline_csv",
+          "total_ms": 78.27,
+          "total_iqr_pct": 1.44
+        },
+        {
+          "rows": 100000,
+          "mode": "inline_json_rows",
+          "total_ms": 28.028,
+          "total_iqr_pct": 2.32
+        },
+        {
+          "rows": 100000,
+          "mode": "inline_json_objects",
+          "total_ms": 69.782,
+          "total_iqr_pct": 1.08
+        },
+        {
+          "rows": 100000,
+          "mode": "agentbuf_buffer",
+          "total_ms": 16.754,
+          "total_iqr_pct": 2.19
+        },
+        {
+          "rows": 100000,
+          "mode": "agentbuf_file",
+          "total_ms": 22.571,
+          "total_iqr_pct": 1.66
+        }
+      ]
+    },
+    "agent-ablation-native": {
+      "meta": {
+        "timestamp_utc": "2026-12-21T12:31:29.442106+00:00",
+        "cpu": "Apple M4 Pro",
+        "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+        "python": "CPython 3.14.3",
+        "native_available": true,
+        "revision": "de7e33c62d00477b4c6b1ae3f1102c5e7ef62baf",
+        "mode": "offline",
+        "warmup_rounds": 1,
+        "pinned_cpu": null,
+        "host_stability": {
+          "cpu_count": 14,
+          "loadavg_after": [
+            3.95458984375,
+            3.91064453125,
+            3.66064453125
+          ],
+          "steal_supported": false,
+          "steal_ticks": null,
+          "total_ticks": null,
+          "steal_pct": null
+        },
+        "note": "Offline mode empirically measures context UTF-8 bytes, lexemes, optional tiktoken BPE tokens if installed, 24-case anomaly interception rate, and local tool-pipeline latency. Live LLM hallucination rate and API token/latency require --mode llm with API credentials."
+      },
+      "pipeline_iqrs": [
+        {
+          "rows": 100,
+          "mode": "inline_csv",
+          "total_ms": 0.096,
+          "total_iqr_pct": 1.48
+        },
+        {
+          "rows": 100,
+          "mode": "inline_json_rows",
+          "total_ms": 0.039,
+          "total_iqr_pct": 29.07
+        },
+        {
+          "rows": 100,
+          "mode": "inline_json_objects",
+          "total_ms": 0.09,
+          "total_iqr_pct": 23.89
+        },
+        {
+          "rows": 100,
+          "mode": "agentbuf_buffer",
+          "total_ms": 0.091,
+          "total_iqr_pct": 42.04
+        },
+        {
+          "rows": 100,
+          "mode": "agentbuf_file",
+          "total_ms": 0.735,
+          "total_iqr_pct": 18.77
+        },
+        {
+          "rows": 1000,
+          "mode": "inline_csv",
+          "total_ms": 0.778,
+          "total_iqr_pct": 2.61
+        },
+        {
+          "rows": 1000,
+          "mode": "inline_json_rows",
+          "total_ms": 0.285,
+          "total_iqr_pct": 15.64
+        },
+        {
+          "rows": 1000,
+          "mode": "inline_json_objects",
+          "total_ms": 0.687,
+          "total_iqr_pct": 4.88
+        },
+        {
+          "rows": 1000,
+          "mode": "agentbuf_buffer",
+          "total_ms": 0.281,
+          "total_iqr_pct": 14.89
+        },
+        {
+          "rows": 1000,
+          "mode": "agentbuf_file",
+          "total_ms": 0.898,
+          "total_iqr_pct": 8.8
+        },
+        {
+          "rows": 10000,
+          "mode": "inline_csv",
+          "total_ms": 7.684,
+          "total_iqr_pct": 0.07
+        },
+        {
+          "rows": 10000,
+          "mode": "inline_json_rows",
+          "total_ms": 2.745,
+          "total_iqr_pct": 3.42
+        },
+        {
+          "rows": 10000,
+          "mode": "inline_json_objects",
+          "total_ms": 6.658,
+          "total_iqr_pct": 0.44
+        },
+        {
+          "rows": 10000,
+          "mode": "agentbuf_buffer",
+          "total_ms": 1.712,
+          "total_iqr_pct": 4.84
+        },
+        {
+          "rows": 10000,
+          "mode": "agentbuf_file",
+          "total_ms": 2.374,
+          "total_iqr_pct": 2.94
+        },
+        {
+          "rows": 100000,
+          "mode": "inline_csv",
+          "total_ms": 76.524,
+          "total_iqr_pct": 1.19
+        },
+        {
+          "rows": 100000,
+          "mode": "inline_json_rows",
+          "total_ms": 27.647,
+          "total_iqr_pct": 3.08
+        },
+        {
+          "rows": 100000,
+          "mode": "inline_json_objects",
+          "total_ms": 68.734,
+          "total_iqr_pct": 0.16
+        },
+        {
+          "rows": 100000,
+          "mode": "agentbuf_buffer",
+          "total_ms": 4.75,
+          "total_iqr_pct": 0.14
+        },
+        {
+          "rows": 100000,
+          "mode": "agentbuf_file",
+          "total_ms": 10.941,
+          "total_iqr_pct": 8.77
+        }
+      ]
+    }
+  },
+  "warnings": []
+}

@@ -1,4 +1,4 @@
-"""Audit a frozen M1 run and optionally compare a fresh run using only the stdlib."""
+"""Audit an AGBUF001 binary benchmark run and optionally compare two runs using only the stdlib."""
 
 import argparse
 import csv
@@ -10,8 +10,9 @@ from statistics import median
 
 from binary import CASES, FORMATS, worker_digest
 
-BASELINE = Path(__file__).resolve().parent / "baselines" / "m1"
-LEGACY_WORKER_SHA256 = "636c05f99d633e9c00c34abc935ecc03334bfeebd2e7084eff15dfe43e1f4e36"
+ARCHIVE = (
+    Path(__file__).resolve().parent / "reports" / "agbuf001-cross-format" / "binary-pure" / "first"
+)
 KEYS = ["case", "rows", "format"]
 SIZES = ["payload_B", "ref_B", "combined_B"]
 TIMES = ["pack_ms", "verify_ms", "sum_ms", "expand_ms", "read_sum_ms", "pack_read_sum_ms"]
@@ -42,11 +43,8 @@ def audit(directory):
     for name in ("samples.csv", "medians.csv"):
         digest = hashlib.sha256((directory / name).read_bytes()).hexdigest()
         check(digest == meta["files"][name], f"{directory / name}: SHA-256 mismatch")
-    check(
-        meta["worker_sha256"] in {worker_digest(), LEGACY_WORKER_SHA256},
-        "benchmark method changed",
-    )
-    check(type(meta["repeats"]) is int and meta["repeats"] == 5, "M1 requires five rounds")
+    check(meta["worker_sha256"] == worker_digest(), "benchmark method changed")
+    check(type(meta["repeats"]) is int and meta["repeats"] == 5, "audit requires five rounds")
     groups = {(case, n, fmt): {} for case, n in CASES for fmt in FORMATS}
     for key, run, v in load_rows(directory / "samples.csv", True):
         check(key in groups and run in range(1, 6), f"{key}: unexpected sample {run}")
@@ -81,12 +79,12 @@ def audit(directory):
     return meta, results
 
 
-def compare(directory):
-    meta, base = audit(BASELINE)
-    print(f"M1 verified: {len(base)} groups, 150 samples, {meta['cpu']}, {meta['python']}")
+def compare(directory, baseline=ARCHIVE):
+    meta, base = audit(baseline)
+    print(f"Verified {len(base)} groups, 150 samples, {meta['platform']}, {meta['python']}")
     if directory is None:
         return
-    check(directory.resolve() != BASELINE, "choose a separate candidate directory")
+    check(directory.resolve() != baseline.resolve(), "choose a separate candidate directory")
     other, candidate = audit(directory)
     for key in ("platform", "python", "packages"):
         check(meta[key] == other[key], f"{key} differs: {meta[key]} vs {other[key]}")
@@ -106,7 +104,9 @@ def compare(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", type=Path, nargs="?")
+    parser.add_argument("--baseline", type=Path, default=ARCHIVE)
     try:
-        compare(parser.parse_args().candidate)
+        args = parser.parse_args()
+        compare(args.candidate, args.baseline)
     except (ValueError, OSError, KeyError, TypeError, csv.Error) as exc:
         parser.error(str(exc))

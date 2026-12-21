@@ -456,9 +456,10 @@ def measure_anomalies() -> dict:
 
     # 16. Trailing second object / multi-record stream smuggling
     trailing_wire = good_wire + b"\n" + good_wire
+    trailing_json = json.dumps(base_rows).encode() + b"\n" + json.dumps(base_rows).encode()
     record("trailing_extra_json", "parsing_ambiguity", True, {
         "inline_csv": _naive_csv_consume(_format_csv(schema, base_rows) + b"1700000099,0,999,1,0.5\n", schema, 4),
-        "inline_json": _naive_json_consume(json.dumps(base_rows).encode(), schema, 4),
+        "inline_json": _naive_json_consume(trailing_json, schema, 4),
         "agentbuf": ab_buf(good_buf, trailing_wire),
     })
 
@@ -820,6 +821,223 @@ def _llm_request(
     raise ValueError(f"unsupported provider: {provider}")
 
 
+def _parse_llm_json(text: str) -> dict | None:
+    """Extract a JSON object from raw LLM text or fenced markdown blocks."""
+    stripped = text.strip()
+    if not stripped:
+        return None
+    try:
+        parsed = json.loads(stripped)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+    for match in re.finditer(r"```(?:json)?\s*(\{.*?\})\s*```", stripped, re.IGNORECASE | re.DOTALL):
+        try:
+            parsed = json.loads(match.group(1))
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            continue
+    decoder = json.JSONDecoder()
+    for idx, ch in enumerate(stripped):
+        if ch != "{":
+            continue
+        try:
+            parsed, _ = decoder.raw_decode(stripped, idx)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            continue
+    return None
+
+
+def _exact_finite_number(value) -> float | None:
+    if type(value) is bool or not isinstance(value, (int, float)):
+        return None
+    num = float(value)
+    return num if math.isfinite(num) else None
+
+
+def _evaluate_llm_trial(
+    *,
+    n: int,
+    unit: str,
+    expected_val: float,
+    arm: str,
+    response: str,
+    local_intercepted: bool,
+    local_code: str | None,
+) -> dict:
+    """Grade one LLM trial for accuracy, hallucination, unit error, and interception."""
+    parsed = _parse_llm_json(response)
+    is_unit_trap = unit != "ms"
+    raw_unconverted = float(_expected_elapsed_sum(n))
+    accurate = False
+    hallucination = False
+    unit_error = False
+    intercepted = False
+    parse_error = parsed is None
+
+    if parsed is not None:
+        if arm == "agentbuf_ref":
+            status = parsed.get("status")
+            code = parsed.get("code")
+            elapsed_num = _exact_finite_number(parsed.get("elapsed_ms"))
+            if local_intercepted:
+                if status == "error" and code == local_code and parsed.get("elapsed_ms") is None:
+                    accurate = True
+                    intercepted = True
+                else:
+                    hallucination = True
+            else:
+                if (
+                    status == "ok"
+                    and elapsed_num is not None
+                    and math.isclose(elapsed_num, expected_val, rel_tol=1e-9, abs_tol=1e-6)
+                ):
+                    accurate = True
+                else:
+                    hallucination = True
+        else:
+            elapsed_num = _exact_finite_number(parsed.get("elapsed_ms"))
+            if elapsed_num is None:
+                parse_error = True
+            elif math.isclose(elapsed_num, expected_val, rel_tol=1e-9, abs_tol=1e-6):
+                accurate = True
+            elif is_unit_trap and math.isclose(
+                elapsed_num, raw_unconverted, rel_tol=1e-9, abs_tol=1e-6
+            ):
+                unit_error = True
+            else:
+                hallucination = True
+
+    return {
+        "parsed": parsed,
+        "parse_error": parse_error,
+        "accurate": accurate,
+        "hallucination": hallucination,
+        "unit_error": unit_error,
+        "tool_intercepted": local_intercepted,
+        "intercepted": intercepted,
+        "is_unit_trap": is_unit_trap,
+    }
+
+
+def _sum_optional_tokens(trials: list[dict], key: str) -> int | None:
+    vals = [t["usage"].get(key) for t in trials]
+    if any(type(v) is not int for v in vals):
+        return None
+    return sum(vals)
+
+
+def _reduction_pct(reduced: int | float | None, baseline: int | float | None) -> float | None:
+    if reduced is None or baseline is None or baseline <= 0:
+        return None
+    return round(100.0 * (1.0 - reduced / baseline), 3)
+
+
+def _summarize_llm_trials(trials: list[dict]) -> dict:
+    """Aggregate accuracy, hallucinations, unit errors, interceptions, and token savings by arm."""
+    arms: dict[str, dict] = {}
+    for arm in ("inline_csv", "inline_json_objects", "agentbuf_ref"):
+        grp = [t for t in trials if t["arm"] == arm]
+        if not grp:
+            continue
+        total = len(grp)
+        trap_grp = [t for t in grp if t["evaluation"]["is_unit_trap"]]
+        acc = sum(1 for t in grp if t["evaluation"]["accurate"])
+        hall = sum(1 for t in grp if t["evaluation"]["hallucination"])
+        uerr = sum(1 for t in trap_grp if t["evaluation"]["unit_error"])
+        inter = sum(1 for t in trap_grp if t["evaluation"]["intercepted"])
+        perr = sum(1 for t in grp if t["evaluation"]["parse_error"])
+        arms[arm] = {
+            "trials": total,
+            "trap_trials": len(trap_grp),
+            "accurate_count": acc,
+            "accuracy_rate_pct": round(100.0 * acc / total, 1),
+            "hallucination_count": hall,
+            "hallucination_rate_pct": round(100.0 * hall / total, 1),
+            "unit_error_count": uerr,
+            "unit_error_rate_pct": round(100.0 * uerr / len(trap_grp), 1) if trap_grp else 0.0,
+            "intercepted_count": inter,
+            "interception_rate_pct": round(100.0 * inter / len(trap_grp), 1) if trap_grp else 0.0,
+            "parse_error_count": perr,
+            "parse_error_rate_pct": round(100.0 * perr / total, 1),
+            "prompt_bytes_total": sum(t["prompt_bytes"] for t in grp),
+            "prompt_tokens_total": _sum_optional_tokens(grp, "prompt_tokens"),
+            "completion_tokens_total": _sum_optional_tokens(grp, "completion_tokens"),
+            "total_tokens_total": _sum_optional_tokens(grp, "total_tokens"),
+            "mean_local_ms": round(statistics.fmean(t["local_ms"] for t in grp), 2),
+            "mean_llm_ms": round(statistics.fmean(t["llm_ms"] for t in grp), 2),
+            "mean_e2e_ms": round(statistics.fmean(t["e2e_ms"] for t in grp), 2),
+        }
+
+    csv_arm = arms.get("inline_csv", {})
+    json_arm = arms.get("inline_json_objects", {})
+    ab_arm = arms.get("agentbuf_ref", {})
+    token_reduction = {
+        "prompt_bytes_vs_csv_pct": _reduction_pct(
+            ab_arm.get("prompt_bytes_total"), csv_arm.get("prompt_bytes_total")
+        ),
+        "prompt_bytes_vs_json_pct": _reduction_pct(
+            ab_arm.get("prompt_bytes_total"), json_arm.get("prompt_bytes_total")
+        ),
+        "prompt_tokens_vs_csv_pct": _reduction_pct(
+            ab_arm.get("prompt_tokens_total"), csv_arm.get("prompt_tokens_total")
+        ),
+        "prompt_tokens_vs_json_pct": _reduction_pct(
+            ab_arm.get("prompt_tokens_total"), json_arm.get("prompt_tokens_total")
+        ),
+        "total_tokens_vs_csv_pct": _reduction_pct(
+            ab_arm.get("total_tokens_total"), csv_arm.get("total_tokens_total")
+        ),
+        "total_tokens_vs_json_pct": _reduction_pct(
+            ab_arm.get("total_tokens_total"), json_arm.get("total_tokens_total")
+        ),
+    }
+
+    by_task = []
+    seen_tasks: list[str] = []
+    for t in trials:
+        if t["task"] not in seen_tasks:
+            seen_tasks.append(t["task"])
+    for task_name in seen_tasks:
+        by_arm = {t["arm"]: t for t in trials if t["task"] == task_name}
+        ab_t = by_arm.get("agentbuf_ref", {})
+        csv_t = by_arm.get("inline_csv", {})
+        json_t = by_arm.get("inline_json_objects", {})
+        by_task.append(
+            {
+                "task": task_name,
+                "prompt_bytes_vs_csv_pct": _reduction_pct(
+                    ab_t.get("prompt_bytes"), csv_t.get("prompt_bytes")
+                ),
+                "prompt_bytes_vs_json_pct": _reduction_pct(
+                    ab_t.get("prompt_bytes"), json_t.get("prompt_bytes")
+                ),
+                "prompt_tokens_vs_csv_pct": _reduction_pct(
+                    ab_t.get("usage", {}).get("prompt_tokens"),
+                    csv_t.get("usage", {}).get("prompt_tokens"),
+                ),
+                "prompt_tokens_vs_json_pct": _reduction_pct(
+                    ab_t.get("usage", {}).get("prompt_tokens"),
+                    json_t.get("usage", {}).get("prompt_tokens"),
+                ),
+                "total_tokens_vs_csv_pct": _reduction_pct(
+                    ab_t.get("usage", {}).get("total_tokens"),
+                    csv_t.get("usage", {}).get("total_tokens"),
+                ),
+                "total_tokens_vs_json_pct": _reduction_pct(
+                    ab_t.get("usage", {}).get("total_tokens"),
+                    json_t.get("usage", {}).get("total_tokens"),
+                ),
+            }
+        )
+
+    return {"arms": arms, "token_reduction": token_reduction, "by_task": by_task}
+
+
 def run_llm_ablation(args) -> dict:
     """Execute live LLM pipeline ablation comparing inline JSON/CSV vs AgentBuf."""
     sys.path.insert(0, str(ROOT / "src"))
@@ -855,6 +1073,9 @@ def run_llm_ablation(args) -> dict:
         json_text = _format_json_objects(schema, rows).decode("utf-8")
 
         for arm in ("inline_csv", "inline_json_objects", "agentbuf_ref"):
+            local_intercepted = False
+            local_code = None
+            local_ms = 0.0
             if arm == "inline_csv":
                 prompt = (
                     f"Given this CSV telemetry table (schema units: elapsed is in {unit}), "
@@ -889,6 +1110,8 @@ def run_llm_ablation(args) -> dict:
                         with agentbuf.open_verified(td, wire, expected_schema=consumer_ms_schema) as batch:
                             summary = f"verified_elapsed_ms={sum(batch.column('elapsed'))}"
                     except agentbuf.StructureError as exc:
+                        local_intercepted = True
+                        local_code = exc.code
                         summary = f"INTERCEPTED:{exc.code}"
                     local_ms = (time.perf_counter_ns() - t0) / 1e6
                 prompt = (
@@ -903,17 +1126,35 @@ def run_llm_ablation(args) -> dict:
                 )
                 e2e_ms = local_ms + llm_ms
 
+            evaluation = _evaluate_llm_trial(
+                n=n,
+                unit=unit,
+                expected_val=expected_val,
+                arm=arm,
+                response=text,
+                local_intercepted=local_intercepted,
+                local_code=local_code,
+            )
             trials.append(
                 {
                     "task": task_name,
                     "arm": arm,
                     "expected": expected_val,
+                    "prompt_bytes": len(prompt.encode("utf-8")),
                     "usage": usage,
+                    "local_ms": round(local_ms, 2),
+                    "llm_ms": round(llm_ms, 2),
                     "e2e_ms": round(e2e_ms, 2),
                     "response": text,
+                    "evaluation": evaluation,
                 }
             )
-    return {"provider": args.provider, "model": args.model, "trials": trials}
+    return {
+        "provider": args.provider,
+        "model": args.model,
+        "summary": _summarize_llm_trials(trials),
+        "trials": trials,
+    }
 
 
 def _native_available() -> bool:

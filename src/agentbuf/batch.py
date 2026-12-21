@@ -172,8 +172,7 @@ class Batch:
         stride = self._layout.row.size
         count = len(offsets)
         native = self._native()
-        iter_scan = getattr(native, "iter_scan", None) if native is not None else None
-        if iter_scan is not None:
+        if native is not None:
             layout = self._layout
             selected = range(len(layout.schema)) if indices is None else indices
             col_offsets = b"".join(layout.offsets[i].to_bytes(2, "little") for i in selected)
@@ -182,7 +181,7 @@ class Batch:
                 if indices is None
                 else bytes(layout.codes_bytes[i] for i in indices)
             )
-            return iter_scan(
+            return native.iter_scan(
                 self._data,
                 self._open_flag,
                 col_offsets,
@@ -205,9 +204,8 @@ class Batch:
         stride = self._layout.row.size
         start_byte = offsets.start
         native = self._native()
-        iter_col = getattr(native, "iter_column", None) if native is not None else None
-        if iter_col is not None:
-            return iter_col(
+        if native is not None:
+            return native.iter_column(
                 data,
                 self._open_flag,
                 self._layout.offsets[col_index],

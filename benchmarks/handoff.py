@@ -125,11 +125,11 @@ def summarize(samples):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--out", type=Path, default=HERE / "results/m3")
+    parser.add_argument("--out", type=Path, default=HERE / "results/handoff")
     parser.add_argument("--cpu", required=True, help="CPU model for the manifest")
     args = parser.parse_args()
     out = args.out.resolve()
-    if out.exists() or any(out.is_relative_to(HERE / name) for name in ("baselines", "reports")):
+    if out.exists() or out.is_relative_to(HERE / "reports"):
         parser.error("choose a new output directory outside the archives")
     meta = {
         "started_utc": datetime.now(UTC).isoformat(),

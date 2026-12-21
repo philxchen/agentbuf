@@ -29,6 +29,14 @@ _COMMON_ROWS = (list, tuple, GeneratorType)
 _TUPLE_OR_LIST = (tuple, list)
 _SENTINEL = object()
 _ISFINITE = math.isfinite
+_NATIVE_EXPORTS = (
+    "pack_record",
+    "pack_batch",
+    "pack_seq",
+    "all_finite_doubles",
+    "iter_column",
+    "iter_scan",
+)
 _native_state: object | bool | None = None
 Schema = tuple[tuple[str, str, str], ...]
 
@@ -64,7 +72,7 @@ def preload(*, required: bool = False) -> bool:
         if required:
             raise
         return False
-    if not (hasattr(mod, "pack_batch") and hasattr(mod, "pack_record")):
+    if not all(hasattr(mod, name) for name in _NATIVE_EXPORTS):
         _native_state = False
         if required:
             raise ImportError("invalid agentbuf_native._native module")
@@ -316,10 +324,7 @@ def pack_with_native(
 def pack_seq_with_native(
     native, layout: Layout, seq, start_idx: int, limit: int, prefix: bytes = b""
 ) -> tuple[bytes, int]:
-    pack_seq = getattr(native, "pack_seq", None)
-    if pack_seq is None:
-        return pack_with_native(native, layout, islice(seq, start_idx, None), limit, prefix)
-    res = pack_seq(layout.codes_bytes, layout.row.size, seq, start_idx, limit, prefix)
+    res = native.pack_seq(layout.codes_bytes, layout.row.size, seq, start_idx, limit, prefix)
     if len(res) == 2:
         return res
     data, packed, fallback = res
@@ -338,7 +343,7 @@ def verify(
     digest = hashlib.sha256(layout.header)
     double_offsets = layout.double_offsets
     double_fn = (
-        getattr(native, "all_finite_doubles", None)
+        native.all_finite_doubles
         if (double_offsets and native is not None and math.isfinite is _ISFINITE)
         else None
     )

@@ -50,7 +50,7 @@ classifiers = [
 Homepage = "https://github.com/philxchen/agentbuf"
 Repository = "https://github.com/philxchen/agentbuf"
 Documentation = "https://github.com/philxchen/agentbuf/blob/main/PROTOCOL.md"
-Benchmarks = "https://github.com/philxchen/agentbuf/blob/main/benchmarks/reports/m5.2/README.md"
+Benchmarks = "https://github.com/philxchen/agentbuf/blob/main/benchmarks/README.md"
 Issues = "https://github.com/philxchen/agentbuf/issues"
 
 [tool.ruff]

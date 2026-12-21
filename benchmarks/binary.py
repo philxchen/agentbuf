@@ -339,8 +339,8 @@ def main():
 
     if args.repeats < 1:
         parser.error("--repeats must be positive")
-    if args.out.resolve().is_relative_to(Path(__file__).resolve().parent / "baselines"):
-        parser.error("choose an output directory outside the frozen baselines")
+    if args.out.resolve().is_relative_to(Path(__file__).resolve().parent / "reports"):
+        parser.error("choose an output directory outside the frozen reports")
     metadata = {
         "platform": platform.platform(),
         "python": platform.python_implementation() + " " + platform.python_version(),

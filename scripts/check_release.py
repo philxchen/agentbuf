@@ -38,13 +38,20 @@ def audit_tree():
     files = subprocess.check_output(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=ROOT
     ).split(b"\0")[:-1]
+    deleted = set(
+        subprocess.check_output(["git", "ls-files", "-z", "--deleted"], cwd=ROOT).split(b"\0")[:-1]
+    )
+    checked = 0
     for raw in files:
+        if raw in deleted:
+            continue
         name = os.fsdecode(raw)
         path = ROOT / name
         if path.is_symlink():
             raise ValueError(f"unexpected link: {name}")
         audit_file(name, path.read_bytes())
-    print(f"Checked {len(files)} repository files", flush=True)
+        checked += 1
+    print(f"Checked {checked} repository files", flush=True)
 
 
 def audit_wheel(wheel, root, version):

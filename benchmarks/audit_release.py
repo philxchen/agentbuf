@@ -1,26 +1,30 @@
-"""Verify the installed-wheel archives and pool the ten trials on each host."""
+"""Audit paired wheel residency benchmark runs and pool the ten trials."""
 
+import argparse
 import hashlib
 import json
 from datetime import datetime
+from pathlib import Path
 from statistics import median
 
 from release import HERE, summarize
 
-MAC = HERE.parent / "reports/m4"
-LINUX = HERE.parent / "reports/m4.1"
-LEGACY_SCRIPT_SHA256 = "27cc8f42d614c9cf269ab83c3ec16fc693065d30fe71dfa37f053307874faa96"
-
 
 def check_manifest(root):
-    expected = []
-    for folder in ("first", "repeat"):
-        for name in ("medians", "metadata", "samples"):
-            relative = f"{folder}/{name}.json"
-            digest = hashlib.sha256((root / relative).read_bytes()).hexdigest()
-            expected.append(f"{digest}  {relative}")
-    if (root / "SHA256SUMS").read_text().splitlines() != expected:
-        raise ValueError("Linux artifact checksum mismatch")
+    lines = (root / "SHA256SUMS").read_text().splitlines()
+    recorded = {}
+    for line in lines:
+        digest, rel = line.split("  ", 1)
+        if hashlib.sha256((root / rel).read_bytes()).hexdigest() != digest:
+            raise ValueError(f"checksum mismatch: {rel}")
+        recorded[rel] = digest
+    required = {
+        f"{folder}/{name}.json"
+        for folder in ("first", "repeat")
+        for name in ("medians", "metadata", "samples")
+    }
+    if not required.issubset(recorded):
+        raise ValueError("missing wheel benchmark files in SHA256SUMS")
 
 
 def check_samples(samples, page_size):
@@ -44,14 +48,11 @@ def check_samples(samples, page_size):
 def audit(first, repeat):
     samples = []
     baseline = None
+    expected_script = hashlib.sha256(HERE.read_bytes()).hexdigest()
     for folder in (first, repeat):
         meta = json.loads((folder / "metadata.json").read_text())
         started = datetime.fromisoformat(meta.pop("started_utc"))
         rows = json.loads((folder / "samples.json").read_text())
-        legacy = bool(rows and rows[0].get("payload_B") == 95 + rows[0].get("rows", 0) * 17)
-        expected_script = (
-            LEGACY_SCRIPT_SHA256 if legacy else hashlib.sha256(HERE.read_bytes()).hexdigest()
-        )
         if meta["script_sha256"] != expected_script:
             raise ValueError("measurement script changed")
         if baseline is None:
@@ -70,17 +71,15 @@ def audit(first, repeat):
     return meta, pooled
 
 
-def compare():
-    check_manifest(LINUX)
-    mac, mac_results = audit(MAC, MAC / "repeat")
-    linux, linux_results = audit(LINUX / "first", LINUX / "repeat")
-    for key in ("wheel_sha256", "script_sha256", "python", "agentbuf"):
-        if mac[key] != linux[key]:
-            raise ValueError(f"cross-platform mismatch in {key}")
-    if not mac["platform"].startswith("macOS-") or not linux["platform"].startswith("Linux-"):
-        raise ValueError("incorrect platform")
-    return {"macOS": mac_results, "Linux": linux_results}
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path, help="directory containing first/ and repeat/")
+    args = parser.parse_args()
+    if (args.directory / "SHA256SUMS").is_file():
+        check_manifest(args.directory)
+    _, pooled = audit(args.directory / "first", args.directory / "repeat")
+    print(json.dumps(pooled, indent=2))
 
 
 if __name__ == "__main__":
-    print(json.dumps(compare(), indent=2))
+    main()

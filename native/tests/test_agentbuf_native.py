@@ -19,7 +19,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 NATIVE_DIR = ROOT / "native"
 CPP = NATIVE_DIR / "src/agentbuf_native/_native.cpp"
-FLUSH_CPP = ROOT / "benchmarks/flush_mode.cpp"
+FLUSH_CPP = Path(__file__).with_name("flush_mode.cpp")
 
 sys.path.insert(0, str(NATIVE_DIR))
 import backend

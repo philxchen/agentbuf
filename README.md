@@ -4,9 +4,9 @@ English · [简体中文](README.zh-CN.md)
 
 **Pass-by-reference IPC and binary table serialization for Python tools and AI agents.** A producer packs fixed-width numeric rows into canonical `AGBUF001` bytes (a fixed 40-byte header + contiguous little-endian rows, in memory or a hard-link-committed shared file) alongside a compact 5-key JSON `Reference`. The consumer verifies the schema, units, byte count, IEEE 754 float finiteness, and full SHA-256 digest before exposing a single row.
 
-**M5.2 · Development build `0.1.0rc2.dev0` · Python 3.11–3.15 · macOS and Linux · Zero-dependency standard-library wheel (`agentbuf`) + optional C++23 accelerator (`agentbuf-native`)**
+**Development build `0.1.0rc2.dev0` · Python 3.11–3.15 · macOS and Linux · Zero-dependency standard-library wheel (`agentbuf`) + optional C++23 accelerator (`agentbuf-native`)**
 
-[Canonical Wire Protocol (`AGBUF001`)](PROTOCOL.md) · [AGBUF001 Cross-Format Benchmarks](benchmarks/reports/agbuf001-cross-format/README.md) · [M5.2 Dispatch Benchmarks](benchmarks/reports/m5.2/README.md) · [Two-Process Examples](examples/) · [License (Apache-2.0)](LICENSE) · [Repository](https://github.com/philxchen/agentbuf) · [Issues](https://github.com/philxchen/agentbuf/issues)
+[Canonical Wire Protocol (`AGBUF001`)](PROTOCOL.md) · [AGBUF001 Cross-Format Benchmarks](benchmarks/reports/agbuf001-cross-format/README.md) · [Agent & System Ablations](benchmarks/reports/agbuf001-ablation/README.md) · [Benchmarks Overview](benchmarks/README.md) · [Two-Process Examples](examples/) · [License (Apache-2.0)](LICENSE) · [Repository](https://github.com/philxchen/agentbuf) · [Issues](https://github.com/philxchen/agentbuf/issues)
 
 ---
 
@@ -31,7 +31,7 @@ Local Python tools and AI agent pipelines often need to pass numeric tables (ben
 
 AgentBuf separates the **small control message** from the **binary numeric payload**:
 
-- **Pass-by-reference AI agent handoff**: The producer writes a shared binary table once and emits only a compact 5-key JSON `Reference` (~178–222 bytes). Downstream tools verify the reference independently and return only aggregate summaries or error codes to the model.
+- **Pass-by-reference AI agent handoff**: The producer writes a shared binary table once and emits only a compact 5-key JSON `Reference` (~178–222 bytes). Downstream tools verify the reference independently and return only aggregate summaries or error codes to the model. At `10,000–1,000,000` rows (4-column timing schema), passing a `207–222 B` reference instead of inline CSV/JSON cuts context payload bytes by **`99.900%–99.999%`** vs. CSV and **`99.960%–100.000%`** vs. JSON objects, while intercepting **`24/24` (`100.0%`)** adversarial inputs (vs. `3/16` `18.8%` naive CSV, `2/16` `12.5%` naive JSON, and `2/8` `25.0%` naive ref-JSON).
 - **Zero-dependency standard-library runtime**: The `agentbuf` wheel (`py3-none-any`) requires only Python 3.11+ with no third-party dependencies, making it straightforward to run inside isolated virtual environments and tool sandboxes.
 - **Strict schema and unit verification**: Both `read_buffer` and `open_verified` compare the message against the consumer's own `expected_schema`, checking field names, types, column order, and units (`ms` vs. `us`) before reading data.
 - **Constant-space `mmap` queries**: Files larger than 1 MiB open via read-only memory mapping. Iterating over a single column (`batch.column(...)`) or projection (`batch.scan(...)`) unpacks rows lazily in O(1) extra memory.
@@ -120,7 +120,7 @@ The pipes carry 192 and 222 bytes respectively. The files remain under `$root` a
 
 ## AgentBuf vs. JSON, MessagePack, Protobuf, and Arrow IPC
 
-The table below summarizes verified scope and measured tradeoffs on the repository's 4-column integer timing workload (Apple M4 Pro, CPython 3.14.3, uncompressed data, full consumer verification under the canonical `AGBUF001` / 5-key `version: 1` reference format). See the [AGBUF001 cross-format report](benchmarks/reports/agbuf001-cross-format/README.md), [historical M5.2 cross-format report](benchmarks/reports/m5.2-cross-format/README.md), [M5.2 dispatch report](benchmarks/reports/m5.2/README.md), [M3 handoff report](benchmarks/reports/m3/README.md), and [M1/M2.1 memory reports](benchmarks/README.md) for exact measurement boundaries.
+The table below summarizes verified scope and measured tradeoffs on the repository's 4-column integer timing workload (Apple M4 Pro, CPython 3.14.3, uncompressed data, full consumer verification under the canonical `AGBUF001` / 5-key `version: 1` reference format). See the [AGBUF001 cross-format report](benchmarks/reports/agbuf001-cross-format/README.md) and [benchmarks overview](benchmarks/README.md) for exact measurement boundaries.
 
 | Format | Runtime deps | 1M file / ref size | 1M handoff median | Consumer RSS | Built-in unit & SHA-256 check | Best fit |
 | --- | --- | ---: | ---: | ---: | --- | --- |
@@ -185,9 +185,14 @@ The second command exercises the 8 MiB memory limit. The third streams a million
 
 ## Performance
 
-The [AGBUF001 cross-format benchmarks](benchmarks/reports/agbuf001-cross-format/README.md) re-ran the updated `binary.py` and `handoff.py` suites on the canonical wire format and minimized TCB (Apple M4 Pro, CPython 3.14.3, 10 rounds per cell). On 100,000 small integers (pack, verify, and single-column sum), AgentBuf finished in **18.295 ms** (pure Python) and **9.489 ms** (auto native), compared with `38.864 ms` for `struct`, `40.124 ms` for Arrow IPC, `44.174 ms` for Protobuf, and `71.321 ms` for MessagePack. On the 1,000,000-row two-process file handoff, AgentBuf finished in **414.74 ms** (pure Python) and **310.47 ms** (auto native), compared with `660.95 ms` for Arrow IPC, `900.40 ms` for MessagePack, `1,067.96 ms` for JSON rows, and `1,624.11 ms` for JSON objects.
+The [AGBUF001 cross-format benchmarks](benchmarks/reports/agbuf001-cross-format/README.md) ran the updated `binary.py` and `handoff.py` suites on the canonical wire format and minimized TCB (Apple M4 Pro, CPython 3.14.3, 10 rounds per cell). On 100,000 small integers (pack, verify, and single-column sum), AgentBuf finished in **18.295 ms** (pure Python) and **9.489 ms** (auto native), compared with `38.864 ms` for `struct`, `40.124 ms` for Arrow IPC, `44.174 ms` for Protobuf, and `71.321 ms` for MessagePack. On the 1,000,000-row two-process file handoff, AgentBuf finished in **414.74 ms** (pure Python) and **310.47 ms** (auto native), compared with `660.95 ms` for Arrow IPC, `900.40 ms` for MessagePack, `1,067.96 ms` for JSON rows, and `1,624.11 ms` for JSON objects.
 
-Historical `ISRROW01` benchmark archives remain archived for comparison: the [M5.2 cross-format report](benchmarks/reports/m5.2-cross-format/README.md), the [M5.2 dispatch report](benchmarks/reports/m5.2/README.md), the [M4.2 ablation](benchmarks/reports/m4.2/README.md), the [M4 installed-wheel check](benchmarks/reports/m4/README.md), [M3 two-process handoff](benchmarks/reports/m3/README.md), [M2.1 / M2](benchmarks/reports/m2.1/README.md), and the [M1 baseline](benchmarks/README.md). Use `column` or `scan` for bounded memory; contiguous slices and `to_list` unpack directly into a list and allocate all selected rows.
+See [benchmarks/README.md](benchmarks/README.md) and the [AGBUF001 agent and system ablation report](benchmarks/reports/agbuf001-ablation/README.md) for stage-level attribution, jitter auditing, and reproduction commands:
+
+- **Where `publish()` spends time (`auto` native vs. pure Python)**: On `100,000` `small` rows (`3.0667 ms` total), `auto` spends `49.5%` encoding (`1.5191 ms`), `17.9%` in SHA-256 (`0.5477 ms`), `11.4%` in `fchmod`+`fsync`+`close` (`0.3493 ms`), `10.9%` in `os.link`+`unlink` (`0.3347 ms`), and `6.1%` in write/flush (`0.1862 ms`), whereas pure Python spends `94.1%` in row encoding (`12.8851 ms` total). At `1,000,000` rows (`22.7650 ms`), encode (`67.6%`) and SHA-256 (`23.0%`) dominate (`fsync` `1.2%`, `link` `1.4%`); at `100` rows (`0.5218 ms`), POSIX metadata (`59.4%` link/unlink, `15.0%` fsync, `15.6%` write) dominates. On `100,000` `mixed` rows, C++23 `all_finite_doubles` cuts float checks from `3.0305 ms` to `0.0271 ms` (**112×**).
+- **Cold subprocess startup vs. resident workers (`auto`)**: Across `100–100,000`-row cold two-process file handoffs, Python startup, module import, and pipe framing account for `78.4%–98.0%` of wall time (`66.97–83.636 ms` vs. `1.098–13.905 ms` in persistent workers, **6.0×–61.0×** faster; `159.667 ms` vs. `88.659 ms` at `1,000,000` rows).
+
+Use `column` or `scan` for bounded memory; contiguous slices and `to_list` unpack directly into a list and allocate all selected rows.
 
 ## FAQ
 

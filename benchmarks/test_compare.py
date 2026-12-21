@@ -1,4 +1,4 @@
-"""Regression checks for the evidence and comparison command."""
+"""Regression checks for the AGBUF001 binary audit and comparison command."""
 
 import hashlib
 import json
@@ -6,16 +6,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from compare import BASELINE, audit, compare
+from compare import ARCHIVE, audit, compare
 
 
-class BaselineTests(unittest.TestCase):
+class BinaryAuditTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.run_dir = Path(tmp.name)
         for name in ("metadata.json", "samples.csv", "medians.csv"):
-            (self.run_dir / name).write_bytes((BASELINE / name).read_bytes())
+            (self.run_dir / name).write_bytes((ARCHIVE / name).read_bytes())
 
     def rewrite(self, name, lines):
         # Simulate a faulty producer that also updated its checksums.
@@ -26,11 +26,11 @@ class BaselineTests(unittest.TestCase):
         obj["files"][name] = hashlib.sha256(file.read_bytes()).hexdigest()
         metadata.write_text(json.dumps(obj))
 
-    def test_baseline(self):
-        _, results = audit(BASELINE)
+    def test_archive(self):
+        _, results = audit(ARCHIVE)
         self.assertEqual(len(results), 30)
-        row = results["small", 10000, "agentbuf"]
-        self.assertEqual((row["payload_B"], row["ref_B"]), (170095, 235))
+        row = results["small", 100000, "agentbuf"]
+        self.assertEqual((row["payload_B"], row["ref_B"]), (1700040, 208))
 
     def test_checksum(self):
         (self.run_dir / "samples.csv").write_bytes(b"")

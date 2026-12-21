@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import math
+import struct
 import tempfile
 import types
 import unittest
@@ -32,7 +34,11 @@ class FakeNative:
 
     def __init__(self):
         self.batch_calls = []
+        self.seq_calls = []
         self.record_calls = []
+        self.finite_calls = []
+        self.column_calls = []
+        self.scan_calls = []
 
     def pack_record(self, codes, row):
         self.record_calls.append((codes, type(row)))
@@ -45,6 +51,59 @@ class FakeNative:
         if row is None:
             return prefix, 0
         return prefix, 0, row
+
+    def pack_seq(self, codes, stride, seq, start_idx, max_rows, prefix):
+        self.seq_calls.append((codes, stride, start_idx, max_rows, len(prefix)))
+        if max_rows == 0 or start_idx >= len(seq):
+            return prefix, 0
+        return prefix, 0, seq[start_idx]
+
+    def all_finite_doubles(self, chunk, stride, double_offsets):
+        self.finite_calls.append((len(chunk), stride, double_offsets))
+        offs = [
+            int.from_bytes(double_offsets[i : i + 2], "little")
+            for i in range(0, len(double_offsets), 2)
+        ]
+        unpack_from = struct.unpack_from
+        for pos in range(0, len(chunk), stride):
+            for off in offs:
+                if not math.isfinite(unpack_from("<d", chunk, pos + off)[0]):
+                    return False
+        return True
+
+    def iter_column(self, data, open_flag, col_offset, code_ord, stride, start_byte, count):
+        self.column_calls.append((col_offset, code_ord, stride, start_byte, count))
+        fmt = "<" + chr(code_ord)
+        unpack_from = struct.unpack_from
+
+        def _gen():
+            if not open_flag[0]:
+                raise ValueError("batch is closed")
+            for i in range(count):
+                if not open_flag[0]:
+                    raise ValueError("batch is closed")
+                yield unpack_from(fmt, data, start_byte + i * stride + col_offset)[0]
+
+        return _gen()
+
+    def iter_scan(self, data, open_flag, col_offsets, col_codes, stride, start_byte, count):
+        self.scan_calls.append((col_offsets, col_codes, stride, start_byte, count))
+        specs = [
+            (int.from_bytes(col_offsets[2 * i : 2 * i + 2], "little"), "<" + chr(col_codes[i]))
+            for i in range(len(col_codes))
+        ]
+        unpack_from = struct.unpack_from
+
+        def _gen():
+            if not open_flag[0]:
+                raise ValueError("batch is closed")
+            for i in range(count):
+                if not open_flag[0]:
+                    raise ValueError("batch is closed")
+                base = start_byte + i * stride
+                yield tuple(unpack_from(fmt, data, base + off)[0] for off, fmt in specs)
+
+        return _gen()
 
 
 class PurePathTests(unittest.TestCase):
@@ -171,10 +230,16 @@ class DispatchTests(unittest.TestCase):
         fake = FakeNative()
         with patch.object(codec.importlib, "import_module", return_value=fake) as imp:
             big_list = [(1,)] * (codec.NATIVE_THRESHOLD + 1)
-            _data, ref = pack_rows(BYTE, big_list)
+            data, ref = pack_rows(BYTE, big_list)
             self.assertEqual(ref.rows, codec.NATIVE_THRESHOLD + 1)
             imp.assert_called_once_with("agentbuf_native._native")
-            self.assertEqual(len(fake.batch_calls), 1)
+            self.assertEqual(len(fake.seq_calls), 1)
+            self.assertEqual(len(fake.batch_calls), 0)
+            with read_buffer(data, ref, expected_schema=BYTE) as batch:
+                self.assertEqual(sum(batch.column("x")), codec.NATIVE_THRESHOLD + 1)
+                self.assertEqual(len(list(batch.scan())), codec.NATIVE_THRESHOLD + 1)
+            self.assertEqual(len(fake.column_calls), 1)
+            self.assertEqual(len(fake.scan_calls), 1)
 
         codec._native_state = None
         fake = FakeNative()
@@ -183,6 +248,7 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual(ref.rows, codec.NATIVE_THRESHOLD + 10)
             imp.assert_called_once_with("agentbuf_native._native")
             self.assertEqual(len(fake.batch_calls), 1)
+            self.assertEqual(len(fake.seq_calls), 0)
 
     def test_publish_large_batch_lazy_loads_native(self):
         fake = FakeNative()
@@ -193,8 +259,11 @@ class DispatchTests(unittest.TestCase):
             ref = publish(root, "big.bin", BYTE, ((1,) for _ in range(codec.NATIVE_THRESHOLD + 5)))
             imp.assert_called_once_with("agentbuf_native._native")
             self.assertEqual(ref.rows, codec.NATIVE_THRESHOLD + 5)
+            self.assertEqual(len(fake.batch_calls), 1)
             with open_verified(root, ref, expected_schema=BYTE) as batch:
                 self.assertEqual(len(batch), codec.NATIVE_THRESHOLD + 5)
+                self.assertEqual(sum(batch.column("x")), codec.NATIVE_THRESHOLD + 5)
+            self.assertEqual(len(fake.column_calls), 1)
 
     def test_preloaded_native_used_for_small_batches(self):
         fake = FakeNative()
@@ -203,19 +272,29 @@ class DispatchTests(unittest.TestCase):
             data, ref = pack_rows(SCHEMA, ROWS)
             self.assertEqual(data, DATA)
             self.assertEqual(ref.sha256, SHA)
-            self.assertEqual(len(fake.batch_calls), 1)
+            self.assertEqual(len(fake.seq_calls), 1)
+            with read_buffer(data, ref, expected_schema=SCHEMA) as batch:
+                self.assertEqual(list(batch.column("ms")), [42, 17])
+                self.assertEqual(list(batch.scan(["id", "score"])), [(9007199254740993, -0.0), (-2, 0.5)])
+            self.assertEqual(len(fake.finite_calls), 1)
+            self.assertEqual(len(fake.column_calls), 1)
+            self.assertEqual(len(fake.scan_calls), 1)
             with tempfile.TemporaryDirectory() as root:
                 fref = publish(root, "tiny.bin", SMALL, [(-128, -32768), (127, 32767)])
                 self.assertEqual(fref.rows, 2)
-                self.assertEqual(len(fake.batch_calls), 2)
+                self.assertEqual(len(fake.seq_calls), 2)
 
     def test_invalid_native_module_rejected(self):
-        bad = types.SimpleNamespace(pack_record=lambda *a: None)
-        with patch.object(codec.importlib, "import_module", return_value=bad):
-            self.assertFalse(preload())
+        for bad in (
+            types.SimpleNamespace(pack_record=lambda *a: None),
+            types.SimpleNamespace(pack_record=lambda *a: None, pack_batch=lambda *a: None),
+        ):
             codec._native_state = None
-            with self.assertRaises(ImportError):
-                preload(required=True)
+            with patch.object(codec.importlib, "import_module", return_value=bad):
+                self.assertFalse(preload())
+                codec._native_state = None
+                with self.assertRaises(ImportError):
+                    preload(required=True)
 
     def test_public_exports_include_preload(self):
         self.assertIn("preload", agentbuf.__all__)

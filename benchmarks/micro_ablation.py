@@ -217,15 +217,18 @@ def _worker_stages_inner(mode: str, kind: str, n: int, depth: int) -> dict:
         raise ValueError("pack mismatch")
 
     # 2. Pure encode vs SHA-256 vs Reference.__post_init__ vs dump_ref
+    is_seq = type(rows) in codec._TUPLE_OR_LIST
     t0 = now()
-    it = iter(rows)
     native = codec.loaded_native()
-    if native is None and len(rows) > codec.NATIVE_THRESHOLD:
+    if native is None and is_seq and len(rows) > codec.NATIVE_THRESHOLD:
         native = codec.get_native()
     if native is not None:
-        buf, packed = codec.pack_with_native(native, layout, it, n, layout.header)
+        if is_seq:
+            buf, packed = codec.pack_seq_with_native(native, layout, rows, 0, n, layout.header)
+        else:
+            buf, packed = codec.pack_with_native(native, layout, iter(rows), n, layout.header)
     else:
-        chunk, packed = codec.pack_python_block(layout, it, n)
+        chunk, packed = codec.pack_python_block(layout, iter(rows), n)
         buf = layout.header + chunk
     t1 = now()
     encode_only_ns = t1 - t0
@@ -291,14 +294,27 @@ def _worker_stages_inner(mode: str, kind: str, n: int, depth: int) -> dict:
     verify_sha256_ns = t1 - t0
 
     # Directly time float finiteness pass alone on mixed schemas
-    doubles = [i for i, (_, code, _) in enumerate(chk_layout.schema) if code == "d"]
-    floats = chk_layout.projection(doubles) if doubles else None
+    verify_native = codec.loaded_native() if n <= codec.NATIVE_THRESHOLD else codec.get_native()
+    double_offsets = chk_layout.double_offsets
+    double_fn = (
+        verify_native.all_finite_doubles
+        if (double_offsets and verify_native is not None and math.isfinite is codec._ISFINITE)
+        else None
+    )
+    floats = (
+        chk_layout.projection([i for i, (_, code, _) in enumerate(chk_layout.schema) if code == "d"])
+        if (double_offsets and double_fn is None)
+        else None
+    )
     t0 = now()
-    if floats:
+    if double_offsets:
         with memoryview(payload) as view:
             for offset in range(40, expected_nbytes, chunk_size):
                 with view[offset : offset + chunk_size] as chunk:
-                    if not all(map(math.isfinite, chain.from_iterable(floats.iter_unpack(chunk)))):
+                    if double_fn is not None:
+                        if not double_fn(chunk, stride, double_offsets):
+                            raise ValueError("nonfinite")
+                    elif not all(map(math.isfinite, chain.from_iterable(floats.iter_unpack(chunk)))):
                         raise ValueError("nonfinite")
     t1 = now()
     verify_float_finite_ns = t1 - t0
@@ -1371,8 +1387,8 @@ def main() -> int:
         return 0
 
     out = args.out.resolve()
-    if out.is_relative_to((ROOT / "benchmarks/baselines").resolve()):
-        parser.error("choose an output directory outside baselines")
+    if out.is_relative_to((ROOT / "benchmarks/reports").resolve()):
+        parser.error("choose an output directory outside reports")
 
     with tempfile.TemporaryDirectory(prefix="agentbuf-micro-") as td:
         venvs = _setup_venvs(Path(td), include_native=not args.skip_native)

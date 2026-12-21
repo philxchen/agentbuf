@@ -47,19 +47,6 @@ CASES = {
         "4295b09729362d70e2dab684a763eed36447964f0219d5dcd6328204911f4f70",
     ),
 }
-LEGACY_CASES = {
-    "small": (100, 4950, "c56813736e74ffbfbd818bbcec09863837f09ba75d9812a95db432f4ab097528"),
-    "limit": (
-        493441,
-        123100520,
-        "b27cf15589083bc193b48d612043f7641f9b8462ee8db3e3b3ed5cb0b810ba93",
-    ),
-    "file": (
-        1000000,
-        249500000,
-        "de74b34fd548c4e67f7ece79c86ab419e882f08f46caae5496fef1da6c838783",
-    ),
-}
 
 
 def residency(path):
@@ -175,17 +162,13 @@ def measure():
 
 
 def summarize(samples):
-    legacy = bool(samples and samples[0].get("payload_B") == 95 + samples[0].get("rows", 0) * 17)
-    cases = LEGACY_CASES if legacy else CASES
-    header_B = 95 if legacy else 40
-    ref_sizes = {"small": 231, "limit": 237} if legacy else {"small": 205, "limit": 208}
-    default_ref_B = 264 if legacy else 222
+    ref_sizes = {"small": 205, "limit": 208}
     groups = {}
     for mode in ("small", "limit", "file", "cold", "warm"):
         rows = [r for r in samples if r["mode"] == mode]
-        n, expected, _ = cases.get(mode, cases["file"])
+        n, expected, _ = CASES.get(mode, CASES["file"])
         keys = {"rows", "payload_B", "ref_B", "peak_B"}
-        if mode in cases:
+        if mode in CASES:
             keys.add("pack_ns")
         if mode != "file":
             keys.update(("verify_ns", "sum_ns", "before_expand_B", "expand_ns", "elapsed_sum"))
@@ -200,11 +183,11 @@ def summarize(samples):
                 raise ValueError("invalid sample")
             if (row["rows"], row["payload_B"], row.get("elapsed_sum", expected)) != (
                 n,
-                header_B + n * 17,
+                40 + n * 17,
                 expected,
             ):
                 raise ValueError("wrong workload")
-            if row["ref_B"] != ref_sizes.get(mode, default_ref_B):
+            if row["ref_B"] != ref_sizes.get(mode, 222):
                 raise ValueError("wrong reference size")
             if "pages" in row and row["resident"] != (row["pages"] if mode == "warm" else 0):
                 raise ValueError("incorrect cache state")

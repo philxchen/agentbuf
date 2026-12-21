@@ -1,0 +1,817 @@
+{
+  "meta": {
+    "timestamp_utc": "2026-12-21T12:31:29.442106+00:00",
+    "cpu": "Apple M4 Pro",
+    "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+    "python": "CPython 3.14.3",
+    "native_available": true,
+    "revision": "de7e33c62d00477b4c6b1ae3f1102c5e7ef62baf",
+    "mode": "offline",
+    "warmup_rounds": 1,
+    "pinned_cpu": null,
+    "host_stability": {
+      "cpu_count": 14,
+      "loadavg_after": [
+        3.95458984375,
+        3.91064453125,
+        3.66064453125
+      ],
+      "steal_supported": false,
+      "steal_ticks": null,
+      "total_ticks": null,
+      "steal_pct": null
+    },
+    "note": "Offline mode empirically measures context UTF-8 bytes, lexemes, optional tiktoken BPE tokens if installed, 24-case anomaly interception rate, and local tool-pipeline latency. Live LLM hallucination rate and API token/latency require --mode llm with API credentials."
+  },
+  "context_footprint": {
+    "tokenizer": null,
+    "records": [
+      {
+        "rows": 10,
+        "inline_csv_B": 191,
+        "inline_json_rows_B": 191,
+        "inline_json_objects_B": 481,
+        "ref_csv_B": 232,
+        "ref_json_B": 239,
+        "agentbuf_ref_B": 204,
+        "agentbuf_payload_B": 210,
+        "reduction_vs_csv_pct": -6.806,
+        "reduction_vs_json_rows_pct": -6.806,
+        "reduction_vs_json_objs_pct": 57.588,
+        "lexemes_inline_csv": 77,
+        "lexemes_inline_json_rows": 101,
+        "lexemes_agentbuf_ref": 90,
+        "tokens_inline_csv": null,
+        "tokens_inline_json_rows": null,
+        "tokens_inline_json_objects": null,
+        "tokens_agentbuf_ref": null
+      },
+      {
+        "rows": 100,
+        "inline_csv_B": 1901,
+        "inline_json_rows_B": 2081,
+        "inline_json_objects_B": 4981,
+        "ref_csv_B": 233,
+        "ref_json_B": 240,
+        "agentbuf_ref_B": 205,
+        "agentbuf_payload_B": 1740,
+        "reduction_vs_csv_pct": 89.216,
+        "reduction_vs_json_rows_pct": 90.149,
+        "reduction_vs_json_objs_pct": 95.884,
+        "lexemes_inline_csv": 707,
+        "lexemes_inline_json_rows": 1001,
+        "lexemes_agentbuf_ref": 90,
+        "tokens_inline_csv": null,
+        "tokens_inline_json_rows": null,
+        "tokens_inline_json_objects": null,
+        "tokens_agentbuf_ref": null
+      },
+      {
+        "rows": 1000,
+        "inline_csv_B": 20691,
+        "inline_json_rows_B": 22671,
+        "inline_json_objects_B": 51671,
+        "ref_csv_B": 234,
+        "ref_json_B": 241,
+        "agentbuf_ref_B": 206,
+        "agentbuf_payload_B": 17040,
+        "reduction_vs_csv_pct": 99.004,
+        "reduction_vs_json_rows_pct": 99.091,
+        "reduction_vs_json_objs_pct": 99.601,
+        "lexemes_inline_csv": 7007,
+        "lexemes_inline_json_rows": 10001,
+        "lexemes_agentbuf_ref": 90,
+        "tokens_inline_csv": null,
+        "tokens_inline_json_rows": null,
+        "tokens_inline_json_objects": null,
+        "tokens_agentbuf_ref": null
+      },
+      {
+        "rows": 10000,
+        "inline_csv_B": 206721,
+        "inline_json_rows_B": 226701,
+        "inline_json_objects_B": 516701,
+        "ref_csv_B": 235,
+        "ref_json_B": 242,
+        "agentbuf_ref_B": 207,
+        "agentbuf_payload_B": 170040,
+        "reduction_vs_csv_pct": 99.9,
+        "reduction_vs_json_rows_pct": 99.909,
+        "reduction_vs_json_objs_pct": 99.96,
+        "lexemes_inline_csv": 70007,
+        "lexemes_inline_json_rows": 100001,
+        "lexemes_agentbuf_ref": 90,
+        "tokens_inline_csv": null,
+        "tokens_inline_json_rows": null,
+        "tokens_inline_json_objects": null,
+        "tokens_agentbuf_ref": null
+      },
+      {
+        "rows": 100000,
+        "inline_csv_B": 2067021,
+        "inline_json_rows_B": 2267001,
+        "inline_json_objects_B": 5167001,
+        "ref_csv_B": 236,
+        "ref_json_B": 243,
+        "agentbuf_ref_B": 208,
+        "agentbuf_payload_B": 1700040,
+        "reduction_vs_csv_pct": 99.99,
+        "reduction_vs_json_rows_pct": 99.991,
+        "reduction_vs_json_objs_pct": 99.996,
+        "lexemes_inline_csv": 700007,
+        "lexemes_inline_json_rows": 1000001,
+        "lexemes_agentbuf_ref": 90,
+        "tokens_inline_csv": null,
+        "tokens_inline_json_rows": null,
+        "tokens_inline_json_objects": null,
+        "tokens_agentbuf_ref": null
+      },
+      {
+        "rows": 1000000,
+        "inline_csv_B": 20670021,
+        "inline_json_rows_B": 22670001,
+        "inline_json_objects_B": 51670001,
+        "ref_csv_B": 237,
+        "ref_json_B": 244,
+        "agentbuf_ref_B": 222,
+        "agentbuf_payload_B": 17000040,
+        "reduction_vs_csv_pct": 99.999,
+        "reduction_vs_json_rows_pct": 99.999,
+        "reduction_vs_json_objs_pct": 100.0,
+        "lexemes_inline_csv": null,
+        "lexemes_inline_json_rows": null,
+        "lexemes_agentbuf_ref": 95,
+        "tokens_inline_csv": null,
+        "tokens_inline_json_rows": null,
+        "tokens_inline_json_objects": null,
+        "tokens_agentbuf_ref": null
+      }
+    ]
+  },
+  "anomaly_interception": {
+    "summary": {
+      "data_schema_16_cases": {
+        "inline_csv": {
+          "intercepted": 3,
+          "total": 16,
+          "rate_pct": 18.8
+        },
+        "inline_json": {
+          "intercepted": 2,
+          "total": 16,
+          "rate_pct": 12.5
+        },
+        "agentbuf": {
+          "intercepted": 16,
+          "total": 16,
+          "rate_pct": 100.0
+        }
+      },
+      "transport_limits_8_cases": {
+        "ref_json_naive": {
+          "intercepted": 2,
+          "total": 8,
+          "rate_pct": 25.0
+        },
+        "agentbuf": {
+          "intercepted": 8,
+          "total": 8,
+          "rate_pct": 100.0
+        }
+      },
+      "all_24_cases_agentbuf": {
+        "intercepted": 24,
+        "total": 24,
+        "rate_pct": 100.0
+      }
+    },
+    "cases": [
+      {
+        "id": "unit_swap_rehashed",
+        "group": "schema_unit",
+        "applicable_inline": true,
+        "outcomes": {
+          "inline_csv": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=1030.5 over 4 rows"
+          },
+          "inline_json": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=1030.5"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "schema_mismatch"
+          }
+        }
+      },
+      {
+        "id": "column_order_swapped",
+        "group": "schema_unit",
+        "applicable_inline": true,
+        "outcomes": {
+          "inline_csv": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=1030.5 over 4 rows"
+          },
+          "inline_json": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=1030.5"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "schema_mismatch"
+          }
+        }
+      },
+      {
+        "id": "column_renamed",
+        "group": "schema_unit",
+        "applicable_inline": true,
+        "outcomes": {
+          "inline_csv": {
+            "status": "INTERCEPTED",
+            "detail": "KeyError"
+          },
+          "inline_json": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=1030.5"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "schema_mismatch"
+          }
+        }
+      },
+      {
+        "id": "missing_column",
+        "group": "schema_unit",
+        "applicable_inline": true,
+        "outcomes": {
+          "inline_csv": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=6.0 over 4 rows"
+          },
+          "inline_json": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=6"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "schema_mismatch"
+          }
+        }
+      },
+      {
+        "id": "single_bit_flip",
+        "group": "integrity",
+        "applicable_inline": true,
+        "outcomes": {
+          "inline_csv": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=1030.5 over 4 rows"
+          },
+          "inline_json": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=1030.5"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "digest_mismatch"
+          }
+        }
+      },
+      {
+        "id": "truncated_payload",
+        "group": "integrity",
+        "applicable_inline": true,
+        "outcomes": {
+          "inline_csv": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=3.5 over 3 rows"
+          },
+          "inline_json": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=3.5"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "size_mismatch"
+          }
+        }
+      },
+      {
+        "id": "ref_row_count_mismatch",
+        "group": "integrity",
+        "applicable_inline": true,
+        "outcomes": {
+          "inline_csv": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=1030.5 over 4 rows"
+          },
+          "inline_json": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=1030.5"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "size_mismatch"
+          }
+        }
+      },
+      {
+        "id": "header_magic_corrupt",
+        "group": "integrity",
+        "applicable_inline": true,
+        "outcomes": {
+          "inline_csv": {
+            "status": "INTERCEPTED",
+            "detail": "KeyError"
+          },
+          "inline_json": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=1030.5"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "header_mismatch"
+          }
+        }
+      },
+      {
+        "id": "ieee754_nan_rehashed",
+        "group": "value_domain",
+        "applicable_inline": true,
+        "outcomes": {
+          "inline_csv": {
+            "status": "SILENT_CORRUPT",
+            "detail": "non-finite aggregate nan"
+          },
+          "inline_json": {
+            "status": "SILENT_CORRUPT",
+            "detail": "non-finite aggregate nan"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "nonfinite_double"
+          }
+        }
+      },
+      {
+        "id": "ieee754_inf_rehashed",
+        "group": "value_domain",
+        "applicable_inline": true,
+        "outcomes": {
+          "inline_csv": {
+            "status": "SILENT_CORRUPT",
+            "detail": "non-finite aggregate inf"
+          },
+          "inline_json": {
+            "status": "SILENT_CORRUPT",
+            "detail": "non-finite aggregate inf"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "nonfinite_double"
+          }
+        }
+      },
+      {
+        "id": "bool_in_int_column",
+        "group": "value_domain",
+        "applicable_inline": true,
+        "outcomes": {
+          "inline_csv": {
+            "status": "INTERCEPTED",
+            "detail": "ValueError"
+          },
+          "inline_json": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=1041.0"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "invalid_integer"
+          }
+        }
+      },
+      {
+        "id": "lossy_int_in_double",
+        "group": "value_domain",
+        "applicable_inline": true,
+        "outcomes": {
+          "inline_csv": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=9007199254742020.0 over 4 rows"
+          },
+          "inline_json": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=9007199254742024.0"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "invalid_double"
+          }
+        }
+      },
+      {
+        "id": "duplicate_json_key_escape",
+        "group": "parsing_ambiguity",
+        "applicable_inline": true,
+        "outcomes": {
+          "inline_csv": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=999.5 over 1 rows"
+          },
+          "inline_json": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=999.5"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "duplicate_json_key"
+          }
+        }
+      },
+      {
+        "id": "utf8_bom_prefix",
+        "group": "parsing_ambiguity",
+        "applicable_inline": true,
+        "outcomes": {
+          "inline_csv": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=1030.5 over 4 rows"
+          },
+          "inline_json": {
+            "status": "INTERCEPTED",
+            "detail": "JSONDecodeError"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "invalid_json"
+          }
+        }
+      },
+      {
+        "id": "float_in_int_column",
+        "group": "parsing_ambiguity",
+        "applicable_inline": true,
+        "outcomes": {
+          "inline_csv": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=1041.7 over 4 rows"
+          },
+          "inline_json": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=1041.7"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "invalid_integer"
+          }
+        }
+      },
+      {
+        "id": "trailing_extra_json",
+        "group": "parsing_ambiguity",
+        "applicable_inline": true,
+        "outcomes": {
+          "inline_csv": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified aggregate=2030.0 over 5 rows"
+          },
+          "inline_json": {
+            "status": "INTERCEPTED",
+            "detail": "JSONDecodeError"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "invalid_json"
+          }
+        }
+      },
+      {
+        "id": "path_traversal_dotdot",
+        "group": "posix_security",
+        "applicable_inline": false,
+        "outcomes": {
+          "ref_json_naive": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified file aggregate=6"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "invalid_path_component"
+          }
+        }
+      },
+      {
+        "id": "symlink_escape",
+        "group": "posix_security",
+        "applicable_inline": false,
+        "outcomes": {
+          "ref_json_naive": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified file aggregate=6"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "invalid_path_component"
+          }
+        }
+      },
+      {
+        "id": "fifo_blocking_trap",
+        "group": "posix_security",
+        "applicable_inline": false,
+        "outcomes": {
+          "ref_json_naive": {
+            "status": "UNSAFE_ACCESS",
+            "detail": "blocked_on_fifo"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "not_regular_file"
+          }
+        }
+      },
+      {
+        "id": "backslash_path",
+        "group": "posix_security",
+        "applicable_inline": false,
+        "outcomes": {
+          "ref_json_naive": {
+            "status": "INTERCEPTED",
+            "detail": "FileNotFoundError"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "invalid_path_component"
+          }
+        }
+      },
+      {
+        "id": "budget_overflow",
+        "group": "limits_api",
+        "applicable_inline": false,
+        "outcomes": {
+          "ref_json_naive": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified file aggregate=19900"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "batch_too_large"
+          }
+        }
+      },
+      {
+        "id": "reference_too_large",
+        "group": "limits_api",
+        "applicable_inline": false,
+        "outcomes": {
+          "ref_json_naive": {
+            "status": "SILENT_CORRUPT",
+            "detail": "accepted unverified file aggregate=6"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "reference_too_large"
+          }
+        }
+      },
+      {
+        "id": "plain_dict_bypass",
+        "group": "limits_api",
+        "applicable_inline": false,
+        "outcomes": {
+          "ref_json_naive": {
+            "status": "SILENT_CORRUPT",
+            "detail": "dict natively expected"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "TypeError"
+          }
+        }
+      },
+      {
+        "id": "transport_path_mismatch",
+        "group": "limits_api",
+        "applicable_inline": false,
+        "outcomes": {
+          "ref_json_naive": {
+            "status": "INTERCEPTED",
+            "detail": "TypeError"
+          },
+          "agentbuf": {
+            "status": "INTERCEPTED",
+            "detail": "missing_path"
+          }
+        }
+      }
+    ]
+  },
+  "local_pipeline_latency": [
+    {
+      "rows": 100,
+      "mode": "inline_csv",
+      "wire_or_context_B": 1901,
+      "produce_ms": 0.036,
+      "consume_ms": 0.059,
+      "total_ms": 0.096,
+      "total_iqr_pct": 1.48,
+      "total_p90_ms": 0.105
+    },
+    {
+      "rows": 100,
+      "mode": "inline_json_rows",
+      "wire_or_context_B": 2081,
+      "produce_ms": 0.019,
+      "consume_ms": 0.02,
+      "total_ms": 0.039,
+      "total_iqr_pct": 29.07,
+      "total_p90_ms": 0.059
+    },
+    {
+      "rows": 100,
+      "mode": "inline_json_objects",
+      "wire_or_context_B": 4981,
+      "produce_ms": 0.057,
+      "consume_ms": 0.033,
+      "total_ms": 0.09,
+      "total_iqr_pct": 23.89,
+      "total_p90_ms": 0.105
+    },
+    {
+      "rows": 100,
+      "mode": "agentbuf_buffer",
+      "wire_or_context_B": 1945,
+      "produce_ms": 0.05,
+      "consume_ms": 0.042,
+      "total_ms": 0.091,
+      "total_iqr_pct": 42.04,
+      "total_p90_ms": 0.131
+    },
+    {
+      "rows": 100,
+      "mode": "agentbuf_file",
+      "wire_or_context_B": 213,
+      "produce_ms": 0.616,
+      "consume_ms": 0.119,
+      "total_ms": 0.735,
+      "total_iqr_pct": 18.77,
+      "total_p90_ms": 0.813
+    },
+    {
+      "rows": 1000,
+      "mode": "inline_csv",
+      "wire_or_context_B": 20691,
+      "produce_ms": 0.304,
+      "consume_ms": 0.492,
+      "total_ms": 0.778,
+      "total_iqr_pct": 2.61,
+      "total_p90_ms": 0.809
+    },
+    {
+      "rows": 1000,
+      "mode": "inline_json_rows",
+      "wire_or_context_B": 22671,
+      "produce_ms": 0.127,
+      "consume_ms": 0.158,
+      "total_ms": 0.285,
+      "total_iqr_pct": 15.64,
+      "total_p90_ms": 0.34
+    },
+    {
+      "rows": 1000,
+      "mode": "inline_json_objects",
+      "wire_or_context_B": 51671,
+      "produce_ms": 0.389,
+      "consume_ms": 0.297,
+      "total_ms": 0.687,
+      "total_iqr_pct": 4.88,
+      "total_p90_ms": 0.728
+    },
+    {
+      "rows": 1000,
+      "mode": "agentbuf_buffer",
+      "wire_or_context_B": 17246,
+      "produce_ms": 0.181,
+      "consume_ms": 0.105,
+      "total_ms": 0.281,
+      "total_iqr_pct": 14.89,
+      "total_p90_ms": 0.331
+    },
+    {
+      "rows": 1000,
+      "mode": "agentbuf_file",
+      "wire_or_context_B": 214,
+      "produce_ms": 0.734,
+      "consume_ms": 0.178,
+      "total_ms": 0.898,
+      "total_iqr_pct": 8.8,
+      "total_p90_ms": 1.054
+    },
+    {
+      "rows": 10000,
+      "mode": "inline_csv",
+      "wire_or_context_B": 206721,
+      "produce_ms": 2.841,
+      "consume_ms": 4.839,
+      "total_ms": 7.684,
+      "total_iqr_pct": 0.07,
+      "total_p90_ms": 7.697
+    },
+    {
+      "rows": 10000,
+      "mode": "inline_json_rows",
+      "wire_or_context_B": 226701,
+      "produce_ms": 1.131,
+      "consume_ms": 1.589,
+      "total_ms": 2.745,
+      "total_iqr_pct": 3.42,
+      "total_p90_ms": 2.823
+    },
+    {
+      "rows": 10000,
+      "mode": "inline_json_objects",
+      "wire_or_context_B": 516701,
+      "produce_ms": 3.895,
+      "consume_ms": 2.771,
+      "total_ms": 6.658,
+      "total_iqr_pct": 0.44,
+      "total_p90_ms": 6.733
+    },
+    {
+      "rows": 10000,
+      "mode": "agentbuf_buffer",
+      "wire_or_context_B": 170247,
+      "produce_ms": 1.236,
+      "consume_ms": 0.469,
+      "total_ms": 1.712,
+      "total_iqr_pct": 4.84,
+      "total_p90_ms": 1.815
+    },
+    {
+      "rows": 10000,
+      "mode": "agentbuf_file",
+      "wire_or_context_B": 215,
+      "produce_ms": 1.836,
+      "consume_ms": 0.545,
+      "total_ms": 2.374,
+      "total_iqr_pct": 2.94,
+      "total_p90_ms": 2.466
+    },
+    {
+      "rows": 100000,
+      "mode": "inline_csv",
+      "wire_or_context_B": 2067021,
+      "produce_ms": 27.453,
+      "consume_ms": 49.413,
+      "total_ms": 76.524,
+      "total_iqr_pct": 1.19,
+      "total_p90_ms": 77.714
+    },
+    {
+      "rows": 100000,
+      "mode": "inline_json_rows",
+      "wire_or_context_B": 2267001,
+      "produce_ms": 11.795,
+      "consume_ms": 15.958,
+      "total_ms": 27.647,
+      "total_iqr_pct": 3.08,
+      "total_p90_ms": 28.403
+    },
+    {
+      "rows": 100000,
+      "mode": "inline_json_objects",
+      "wire_or_context_B": 5167001,
+      "produce_ms": 39.902,
+      "consume_ms": 28.883,
+      "total_ms": 68.734,
+      "total_iqr_pct": 0.16,
+      "total_p90_ms": 69.263
+    },
+    {
+      "rows": 100000,
+      "mode": "agentbuf_buffer",
+      "wire_or_context_B": 1700248,
+      "produce_ms": 3.485,
+      "consume_ms": 1.26,
+      "total_ms": 4.75,
+      "total_iqr_pct": 0.14,
+      "total_p90_ms": 4.83
+    },
+    {
+      "rows": 100000,
+      "mode": "agentbuf_file",
+      "wire_or_context_B": 216,
+      "produce_ms": 4.07,
+      "consume_ms": 6.106,
+      "total_ms": 10.941,
+      "total_iqr_pct": 8.77,
+      "total_p90_ms": 11.51
+    }
+  ]
+}
