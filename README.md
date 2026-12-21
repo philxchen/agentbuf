@@ -4,20 +4,23 @@ English · [简体中文](README.zh-CN.md)
 
 Exchange fixed-width numeric tables between Python tools. The producer packs rows into bytes and a small JSON reference. The consumer checks the entire batch against its own schema before it can read a single row.
 
-**M4.2 · Development build 0.1.0rc2.dev0 · Python 3.11+ · macOS and Linux · Standard library only**
+**M5.2 · Development build 0.1.0rc2.dev0 · Python 3.11+ · macOS and Linux · Standard library + optional `agentbuf-native` C++23 extension**
 
 Use AgentBuf when two tools share a directory or a byte channel and need to agree on field names, types, order, and units. For example, a timing tool can send measurements to a second tool that checks the units and returns only the total to a model.
 
-[Wire protocol and test vectors](PROTOCOL.md) · [Performance and ablation results](benchmarks/reports/m4.2/README.md)
+[Wire protocol and test vectors](PROTOCOL.md) · [M5.2 benchmarks and three-tier acceleration](benchmarks/reports/m5.2/README.md)
 
 ## Build and install locally
 
-Run from a Git checkout using [uv](https://docs.astral.sh/uv/). The first command builds and tests the wheel in a temporary environment outside the checkout. It copies the tested wheel to `dist/` after all checks pass. The remaining commands install that file into a separate environment for your own use.
+Run from a Git checkout using [uv](https://docs.astral.sh/uv/). The first command builds and tests the pure standard-library wheel in a temporary environment outside the checkout and copies the verified wheel to `dist/`. You can also optionally build and install the standalone `agentbuf-native` C++23 accelerator package from `native/` (requires a C++23 compiler with matching CPython headers; automatically used above `16,384` rows or whenever `agentbuf.preload()` has been called, and silently omitted on pure Python or free-threaded builds).
 
 ```sh
 uv run --no-project python -B scripts/check_release.py
 uv venv .venv
 uv pip install --no-index --no-deps dist/agentbuf-0.1.0rc2.dev0-py3-none-any.whl
+# Optional C++23 acceleration package:
+uv build --no-build-isolation --wheel --out-dir dist native
+uv pip install --no-index --no-deps dist/agentbuf_native-*.whl
 .venv/bin/python -I -c 'import agentbuf; print(agentbuf.__file__)'
 ```
 
@@ -114,6 +117,7 @@ Integer fields require built-in `int` values in range. A `d` field also accepts 
 | `batch[i]` / `batch[start:stop]` | Returns a row tuple or a list of rows. Negative indices work. |
 | `batch.column("ms")` | Iterates over scalar values with constant extra space. |
 | `batch.scan(["id", "score"])` | Yields tuples in schema order. Use `to_list` to materialize the selection. |
+| `preload(*, required=False)` | Loads the optional `agentbuf-native` C++23 extension early for resident workers (`bool`; raises `ImportError` if missing when `required=True`). |
 
 Use `with` to close a batch. After closing, metadata and row count remain available. Reading data or resuming an unfinished iterator raises `ValueError`.
 
@@ -136,6 +140,8 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 The second command exercises the 8 MiB memory limit. The third streams a million rows and checks the 256 MiB file limit with a sparse file. The fourth connects two processes with a pipe and checks that each stays below 8 MiB of traced Python allocations after imports. The three resource checks report peak process RSS in bytes on macOS and KiB on Linux. The payload budget excludes interpreter and allocation overhead.
 
 ## Performance
+
+The [M5.2 benchmarks](benchmarks/reports/m5.2/README.md) compare the `ace3751` baseline against pure Python, automatic three-tier dispatch, and preloaded resident execution on Apple M4 Pro (CPython 3.14.3). Pure-Python 100-row generator packing (`pack_rows` + `dump_ref`) improved by **58.0%** on first call (`159.42 µs -> 66.94 µs`), **54.2%** on second call (`49.42 µs -> 22.62 µs`), and **53.9%** in steady state (`33.72 µs -> 15.56 µs`), while large mixed/integer workloads benefit up to **85.9%–88.7%** (`29.636 ms -> 4.187 ms` auto / `3.337 ms` resident) when `agentbuf-native` is installed.
 
 The [M4.2 comparison](benchmarks/reports/m4.2/README.md) measures the effect of reverting each optimized module separately. Use `column` or `scan` for bounded memory. Contiguous slices and `to_list` unpack directly into a list and allocate all selected rows.
 

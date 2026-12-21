@@ -1,0 +1,146 @@
+"""Standard-library PEP 517 build backend for agentbuf-native."""
+
+import base64
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import sysconfig
+import tempfile
+import tomllib
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+SRC = ROOT / "src"
+BASE_COMPILE_FLAGS = [
+    "-std=c++23",
+    "-O3",
+    "-DNDEBUG",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-fno-fast-math",
+    "-ffp-contract=off",
+]
+
+
+def _find_compiler() -> str:
+    cxx = os.environ.get("CXX")
+    if cxx:
+        return cxx
+    for candidate in ("clang++", "g++", "c++"):
+        if shutil.which(candidate):
+            return candidate
+    raise RuntimeError("no C++23 compiler found (set CXX or install clang++/g++)")
+
+
+def compiler_command() -> tuple[str, list[str]]:
+    """Return the selected C++23 compiler executable and strict IEEE flags."""
+    compiler = _find_compiler()
+    flags = list(BASE_COMPILE_FLAGS)
+    probe = subprocess.run([compiler, "--version"], capture_output=True, text=True, check=False)
+    if "clang" in (probe.stdout + probe.stderr).lower():
+        flags.append("-fdenormal-fp-math=ieee")
+    return compiler, flags
+
+
+def _meta() -> tuple[str, str, str, str]:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    return (
+        project["name"],
+        project["version"],
+        project["description"],
+        project["requires-python"],
+    )
+
+
+def _tags() -> tuple[str, str, str]:
+    py = f"cp{sys.version_info.major}{sys.version_info.minor}"
+    abi = py + ("t" if sysconfig.get_config_var("Py_GIL_DISABLED") else "")
+    plat = sysconfig.get_platform().replace("-", "_").replace(".", "_")
+    return py, abi, plat
+
+
+def _linker_flags() -> list[str]:
+    if sys.platform == "darwin":
+        flags = ["-bundle", "-undefined", "dynamic_lookup", "-Wl,-dead_strip_dylibs"]
+        target = sysconfig.get_config_var("MACOSX_DEPLOYMENT_TARGET")
+        if target:
+            flags.append(f"-mmacosx-version-min={target}")
+        return flags
+    return ["-shared", "-fPIC", "-Wl,--as-needed"]
+
+
+def _compile(out_path: Path) -> None:
+    compiler, compile_flags = compiler_command()
+    include = sysconfig.get_path("include")
+    cpp = SRC / "agentbuf_native/_native.cpp"
+    subprocess.run(
+        [compiler, *compile_flags, *_linker_flags(), f"-I{include}", str(cpp), "-o", str(out_path)],
+        check=True,
+    )
+
+
+def _write_dist_info(target: Path, name: str, version: str, desc: str, req_py: str) -> str:
+    py, abi, plat = _tags()
+    dist_info = f"{name.replace('-', '_')}-{version}.dist-info"
+    info_dir = target / dist_info
+    info_dir.mkdir(parents=True, exist_ok=True)
+    (info_dir / "METADATA").write_text(
+        f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+        f"Summary: {desc}\nRequires-Python: {req_py}\n",
+        encoding="utf-8",
+    )
+    (info_dir / "WHEEL").write_text(
+        "Wheel-Version: 1.0\nGenerator: agentbuf-native\n"
+        f"Root-Is-Purelib: false\nTag: {py}-{abi}-{plat}\n",
+        encoding="utf-8",
+    )
+    return dist_info
+
+
+def _record_line(rel: str, data: bytes) -> str:
+    digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode("ascii")
+    return f"{rel},sha256={digest},{len(data)}\n"
+
+
+def get_requires_for_build_wheel(config_settings=None):
+    return []
+
+
+def prepare_metadata_for_build_wheel(metadata_directory, config_settings=None):
+    name, version, desc, req_py = _meta()
+    return _write_dist_info(Path(metadata_directory), name, version, desc, req_py)
+
+
+def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
+    name, version, desc, req_py = _meta()
+    py, abi, plat = _tags()
+    wheel_name = f"{name.replace('-', '_')}-{version}-{py}-{abi}-{plat}.whl"
+    out_dir = Path(wheel_directory)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    wheel_path = out_dir / wheel_name
+
+    with tempfile.TemporaryDirectory(prefix="agentbuf-native-") as tmp:
+        stage = Path(tmp)
+        pkg = stage / "agentbuf_native"
+        pkg.mkdir()
+        shutil.copyfile(SRC / "agentbuf_native/__init__.py", pkg / "__init__.py")
+        ext_name = "_native" + (sysconfig.get_config_var("EXT_SUFFIX") or ".so")
+        _compile(pkg / ext_name)
+        dist_info = _write_dist_info(stage, name, version, desc, req_py)
+
+        records = []
+        with zipfile.ZipFile(wheel_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for file in sorted(stage.rglob("*")):
+                if file.is_dir():
+                    continue
+                rel = file.relative_to(stage).as_posix()
+                data = file.read_bytes()
+                archive.writestr(rel, data)
+                records.append(_record_line(rel, data))
+            records.append(f"{dist_info}/RECORD,,\n")
+            archive.writestr(f"{dist_info}/RECORD", "".join(records).encode("utf-8"))
+    return wheel_name

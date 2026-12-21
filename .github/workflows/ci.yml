@@ -30,3 +30,35 @@ jobs:
           uv run --no-project --python "${{ matrix.python }}" python -B -m unittest discover -s benchmarks -v
       - name: Build, install and test in a fresh external environment
         run: uv run --no-project --python "${{ matrix.python }}" python -B scripts/check_release.py
+
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "latest"
+          enable-cache: false
+      - name: Build and verify pure + native wheels
+        shell: bash
+        run: |
+          set -euo pipefail
+          py_exe=$(uv run --no-project --python "${{ matrix.python }}" python -B -c "import sys; print(sys.executable)")
+          uv build --wheel --out-dir "$RUNNER_TEMP/wheels" .
+          uv build --python "$py_exe" --no-build-isolation --wheel --out-dir "$RUNNER_TEMP/wheels" native
+          uv venv --no-project --python "$py_exe" "$RUNNER_TEMP/native-venv"
+          uv pip install --python "$RUNNER_TEMP/native-venv/bin/python" --no-index --no-deps "$RUNNER_TEMP/wheels"/*.whl
+          "$RUNNER_TEMP/native-venv/bin/python" -B -m unittest discover -s native/tests -v
+          "$RUNNER_TEMP/native-venv/bin/python" -B -c "import sys, unittest; sys.path.insert(0, 'tests'); import agentbuf; assert agentbuf.preload(required=True); res = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover('tests')); sys.exit(0 if res.wasSuccessful() and not res.skipped else 1)"
+          if [ "${{ runner.os }}" = "Linux" ] && command -v g++ >/dev/null 2>&1; then
+            CXX=g++ uv build --python "$py_exe" --no-build-isolation --wheel --out-dir "$RUNNER_TEMP/gcc-wheels" native
+            CXX=g++ "$RUNNER_TEMP/native-venv/bin/python" -B -m unittest discover -s native/tests -v
+          fi

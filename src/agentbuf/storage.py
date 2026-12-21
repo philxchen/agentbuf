@@ -11,9 +11,21 @@ from itertools import islice
 from mmap import ACCESS_READ, mmap
 
 from .batch import Batch
-from .codec import FORMAT, Layout, encoded_rows, verify
-from .errors import PathError, PublishCommittedError, StructureError
-from .reference import REF_VERSION, Reference, check_read, path_components
+from .codec import (
+    _BAD_ITERABLES,
+    _COMMON_ROWS,
+    _TUPLE_OR_LIST,
+    NATIVE_THRESHOLD,
+    Layout,
+    _bounded_cells,
+    encoded_blocks_python,
+    get_native,
+    loaded_native,
+    slow_record,
+    verify,
+)
+from .errors import PathError, PublishCommittedError, StructureError, ValueDomainError
+from .reference import Reference, check_read, make_ref, path_components
 
 _DEFAULT_LIMIT = 256 << 20
 _MMAP_THRESHOLD = 1 << 20
@@ -65,20 +77,96 @@ def _parent(root, parts: tuple[str, ...]) -> Iterator[int]:
         os.close(fd)
 
 
+def _stream_native_blocks(stream, digest, native, layout: Layout, it, block_rows: int) -> int:
+    codes = layout.codes_bytes
+    stride = layout.row.size
+    width = len(layout.schema)
+    bounds = layout.bounds
+    pack = layout.row.pack
+    total = 0
+    while True:
+        res = native.pack_batch(codes, stride, it, block_rows, b"")
+        if len(res) == 2:
+            block, packed = res
+            if packed:
+                stream.write(block)
+                digest.update(block)
+                total += packed
+            if packed < block_rows:
+                return total
+            continue
+        block, packed, fallback = res
+        if packed:
+            stream.write(block)
+            digest.update(block)
+            total += packed
+        # Handle fallback row; if it is a general iterable, pack remaining blocks cleanly.
+        if type(fallback) in _TUPLE_OR_LIST:
+            first = slow_record(fallback, width, bounds, pack)
+        else:
+            values = _bounded_cells(fallback, width)
+            if len(values) != width:
+                raise ValueDomainError("row_width_mismatch")
+            rec = native.pack_record(codes, values)
+            first = rec if rec is not None else slow_record(values, width, bounds, pack)
+        parts = [first]
+        for row in islice(it, block_rows - 1):
+            if type(row) in _TUPLE_OR_LIST:
+                rec = native.pack_record(codes, row)
+                if rec is None:
+                    rec = slow_record(row, width, bounds, pack)
+            else:
+                cells = _bounded_cells(row, width)
+                if len(cells) != width:
+                    raise ValueDomainError("row_width_mismatch")
+                rec = native.pack_record(codes, cells)
+                if rec is None:
+                    rec = slow_record(cells, width, bounds, pack)
+            parts.append(rec)
+        joined = b"".join(parts)
+        stream.write(joined)
+        digest.update(joined)
+        total += len(parts)
+        if len(parts) < block_rows:
+            return total
+
+
 def _write(fd: int, path: str, layout: Layout, rows) -> Reference:
     """Take ownership of fd, including when opening the buffered stream fails."""
+    if type(rows) not in _COMMON_ROWS and isinstance(rows, _BAD_ITERABLES):
+        raise TypeError("rows must be an ordered iterable of records")
     cleanup = ExitStack()
     cleanup.callback(os.close, fd)
     try:
         stream = cleanup.enter_context(os.fdopen(fd, "wb", closefd=False))
         digest = hashlib.sha256(layout.header)
         stream.write(layout.header)
-        records = encoded_rows(layout, rows)
-        # Bound both the joined payload (64 KiB) and the number of small objects.
-        block_rows = min(1024, 65536 // layout.row.size)
-        while block := b"".join(islice(records, block_rows)):
-            stream.write(block)
-            digest.update(block)
+        stride = layout.row.size
+        py_block_rows = min(1024, 65536 // stride)
+        native_block_rows = min(4096, max(1, 65536 // stride))
+        it = iter(rows)
+        native = loaded_native()
+        if native is None and type(rows) in _TUPLE_OR_LIST and len(rows) > NATIVE_THRESHOLD:
+            native = get_native()
+        count = 0
+        if native is not None:
+            count = _stream_native_blocks(stream, digest, native, layout, it, native_block_rows)
+        else:
+            tried_native = False
+            for block, packed in encoded_blocks_python(layout, it, py_block_rows):
+                stream.write(block)
+                digest.update(block)
+                count += packed
+                if packed < py_block_rows:
+                    break
+                if not tried_native and count >= NATIVE_THRESHOLD:
+                    tried_native = True
+                    native = get_native()
+                    if native is not None:
+                        count += _stream_native_blocks(
+                            stream, digest, native, layout, it, native_block_rows
+                        )
+                        break
         stream.flush()
         size = stream.tell()
         os.fchmod(fd, 0o400)
@@ -89,8 +177,7 @@ def _write(fd: int, path: str, layout: Layout, rows) -> Reference:
             cleanup.close()
         raise
     cleanup.close()
-    count = (size - len(layout.header)) // layout.row.size
-    return Reference(REF_VERSION, FORMAT, path, layout.schema, count, size, digest.hexdigest())
+    return make_ref(layout, path, count, size, digest.hexdigest())
 
 
 def publish(root, path: str, schema, rows) -> Reference:

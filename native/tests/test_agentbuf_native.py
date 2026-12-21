@@ -1,0 +1,278 @@
+"""Opt-in integration and safety checks for the standalone agentbuf-native C++23 package."""
+
+import hashlib
+import os
+import platform
+import random
+import struct
+import subprocess
+import sys
+import sysconfig
+import tempfile
+import types
+import unittest
+from itertools import count
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+NATIVE_DIR = ROOT / "native"
+CPP = NATIVE_DIR / "src/agentbuf_native/_native.cpp"
+FLUSH_CPP = ROOT / "benchmarks/flush_mode.cpp"
+
+sys.path.insert(0, str(NATIVE_DIR))
+import backend
+from agentbuf_native import _native
+
+from agentbuf import (
+    LimitError,
+    ValueDomainError,
+    codec,
+    pack_rows,
+    preload,
+    publish,
+    read_buffer,
+)
+
+FLUSH_SCRIPT = """
+import ctypes
+import sys
+
+if not ctypes.CDLL(sys.argv[1]).enable_flush(int(sys.argv[2])):
+    sys.exit('failed to set the floating-point mode')
+try:
+    import agentbuf_native._native
+except ImportError as exc:
+    if str(exc) != 'subnormals disabled':
+        raise
+else:
+    sys.exit('import accepted flush mode')
+"""
+
+
+class NativePackageTests(unittest.TestCase):
+    def test_rejects_unsafe_compiler_flags(self):
+        compiler, flags = backend.compiler_command()
+        for flag in ("-ffast-math", "-ffinite-math-only"):
+            result = subprocess.run(
+                [
+                    compiler,
+                    *flags,
+                    flag,
+                    "-fsyntax-only",
+                    "-I" + sysconfig.get_path("include"),
+                    str(CPP),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0, flag)
+            self.assertIn("AgentBuf requires strict floating point", result.stderr)
+
+    def test_rejects_flush_on_import(self):
+        compiler, flags = backend.compiler_command()
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = Path(tmp) / "flush.so"
+            subprocess.run(
+                [
+                    compiler,
+                    *flags,
+                    "-shared",
+                    "-fPIC",
+                    str(FLUSH_CPP),
+                    "-o",
+                    str(lib),
+                ],
+                check=True,
+            )
+            modes = ("0", "1") if platform.machine() == "x86_64" else ("0",)
+            for mode in modes:
+                with self.subTest(mode=mode):
+                    subprocess.run(
+                        [sys.executable, "-IB", "-c", FLUSH_SCRIPT, str(lib), mode], check=True
+                    )
+
+    def test_direct_numeric_coverage(self):
+        rng = random.Random(0xC23)
+        for _ in range(50_000):
+            raw = rng.randbytes(8)
+            bits = int.from_bytes(raw, "little")
+            expected = None if ((bits >> 52) & 2047) == 2047 else raw
+            self.assertEqual(_native.pack_record(b"d", struct.unpack("<d", raw)), expected)
+        for power in range(1025):
+            for value in (1 << power, (1 << power) + 1, 1 - (1 << power)):
+                try:
+                    converted = float(value)
+                except OverflowError:
+                    expected = None
+                else:
+                    expected = struct.pack("<d", converted) if int(converted) == value else None
+                self.assertEqual(_native.pack_record(b"d", [value]), expected)
+        for code, width in zip(b"bhiq", (1, 2, 4, 8)):
+            bound = 1 << (8 * width - 1)
+            for value in (-bound - 1, -bound, -1, 0, bound - 1, bound, True, None):
+                expected = (
+                    value.to_bytes(width, "little", signed=True)
+                    if type(value) is int and -bound <= value < bound
+                    else None
+                )
+                self.assertEqual(_native.pack_record(bytes([code]), (value,)), expected)
+
+    def test_ieee_edges_and_width_guards(self):
+        for sign in (0, 1 << 63):
+            for bits in (
+                0,
+                1,
+                (1 << 52) - 1,
+                1 << 52,
+                0x7FEFFFFFFFFFFFFF,
+                0x7FF0000000000000,
+                0x7FF0000000000001,
+                0x7FF8000000000001,
+            ):
+                raw = (sign | bits).to_bytes(8, "little")
+                expected = raw if bits < 0x7FF0000000000000 else None
+                self.assertEqual(_native.pack_record(b"d", struct.unpack("<d", raw)), expected)
+
+        record = bytes.fromhex("0000000000000080") * 256
+        self.assertEqual(_native.pack_record(b"d" * 256, [-0.0] * 256), record)
+        for codes, row in (
+            (b"d" * 257, [-0.0] * 257),
+            (b"", ()),
+            (b"b", (1, 2)),
+            (b"x", (1,)),
+            (b"i", iter([1])),
+            (b"q", (True,)),
+            (b"d", (type("Real", (float,), {})(1.0),)),
+            (b"d", (type("Integer", (int,), {})(1),)),
+            (bytearray(b"d"), (1,)),
+        ):
+            self.assertIsNone(_native.pack_record(codes, row))
+
+    def test_pack_batch_contracts_and_fallback_values(self):
+        with self.assertRaises(ValueError):
+            _native.pack_batch(b"qi", 8, iter([]), 10, b"")
+        with self.assertRaises(ValueError):
+            _native.pack_batch(b"b", 1, iter([]), -1, b"")
+        with self.assertRaises(TypeError):
+            _native.pack_batch(b"b", 1, [(1,)], 1, b"")
+        self.assertEqual(_native.pack_batch(b"b", 1, iter([(1,)]), 0, b"HDR"), (b"HDR", 0))
+
+        # Returning None / Ellipsis / False as a row must not be confused with EOF.
+        for sentinel in (None, ..., False, (1, 2)):
+            res = _native.pack_batch(b"b", 1, iter([(7,), sentinel, (8,)]), 5, b"P")
+            self.assertEqual(res[0], b"P\x07")
+            self.assertEqual(res[1], 1)
+            self.assertIs(res[2], sentinel)
+
+    def test_three_tier_live_subprocess_behavior(self):
+        # 1) Small batch in fresh subprocess must NOT import agentbuf_native._native.
+        # 2) Large batch (> NATIVE_THRESHOLD rows) MUST lazy-load agentbuf_native._native.
+        # 3) preload() MUST load it eagerly and speed up subsequent small batches.
+        probe_small = """
+import sys, agentbuf
+from agentbuf.codec import NATIVE_THRESHOLD
+assert "agentbuf_native._native" not in sys.modules
+data, ref = agentbuf.pack_rows((("x", "b", "u"),), [(i % 100,) for i in range(100)])
+assert len(data) == 127 and ref.rows == 100
+assert "agentbuf_native._native" not in sys.modules
+data2, ref2 = agentbuf.pack_rows((("x", "b", "u"),), ((i % 100,) for i in range(NATIVE_THRESHOLD)))
+assert ref2.rows == NATIVE_THRESHOLD
+assert "agentbuf_native._native" not in sys.modules
+"""
+        probe_large = """
+import sys, tempfile, agentbuf
+from agentbuf.codec import NATIVE_THRESHOLD
+data, ref = agentbuf.pack_rows((("x", "b", "u"),), ((i % 100,) for i in range(NATIVE_THRESHOLD + 1)))
+assert ref.rows == NATIVE_THRESHOLD + 1
+assert "agentbuf_native._native" in sys.modules
+with tempfile.TemporaryDirectory() as root:
+    fref = agentbuf.publish(root, "t.bin", (("x", "b", "u"),), ((i % 100,) for i in range(5000)))
+    assert fref.rows == 5000
+"""
+        probe_preload = """
+import sys, agentbuf
+assert "agentbuf_native._native" not in sys.modules
+assert agentbuf.preload(required=True) is True
+assert "agentbuf_native._native" in sys.modules
+schema = (("a", "q", "u"), ("f", "d", "u"))
+data, ref = agentbuf.pack_rows(schema, [(2**53 + 2, -5e-324), iter((1, -0.0))])
+with agentbuf.read_buffer(data, ref, expected_schema=schema) as b:
+    assert b.to_list() == [(2**53 + 2, -5e-324), (1, -0.0)]
+"""
+        for code in (probe_small, probe_large, probe_preload):
+            subprocess.run([sys.executable, "-IB", "-c", code], check=True)
+
+    def test_preloaded_error_precedence_and_budget(self):
+        self.assertTrue(preload(required=True))
+        schema = (("i", "b", "u"), ("d", "d", "u"))
+        with tempfile.TemporaryDirectory() as root:
+            for row, code in (
+                ((True,), "row_width_mismatch"),
+                ((128, 2**1024), "invalid_integer"),
+                ((1, 2**53 + 1), "invalid_double"),
+                ((1, 2**1024), "inexact_double"),
+            ):
+                with self.subTest(code=code):
+                    with self.assertRaises(ValueDomainError) as exc:
+                        publish(root, "table", schema, [(1, -0.0), iter(row)])
+                    self.assertEqual(exc.exception.code, code)
+                    self.assertEqual(list(Path(root).iterdir()), [])
+
+        cells = count()
+        with self.assertRaises(LimitError):
+            pack_rows((("x", "b", "u"),), [(1,), cells], max_bytes=28)
+        self.assertEqual(next(cells), 0)
+
+        # Mixed large batch with exact ints & subnormals matches pure Python digest.
+        mixed = (("a", "q", "s"), ("b", "i", "ms"), ("c", "d", "r"))
+        scores = (-0.0, 5e-324, 0.5, 2**100)
+        rows = [(i, i % 100, scores[i % 4]) for i in range(6000)]
+        data_nat, ref_nat = pack_rows(mixed, rows)
+        with read_buffer(data_nat, ref_nat, expected_schema=mixed) as batch:
+            self.assertEqual(batch.to_list(), rows)
+
+        saved = codec._native_state
+        try:
+            codec._native_state = False
+            data_py, ref_py = pack_rows(mixed, rows)
+        finally:
+            codec._native_state = saved
+        self.assertEqual(data_nat, data_py)
+        self.assertEqual(ref_nat.sha256, ref_py.sha256)
+        self.assertEqual(hashlib.sha256(data_nat).hexdigest(), ref_nat.sha256)
+
+    def test_compiler_command_gcc_and_clang(self):
+        with (
+            patch.dict(os.environ, {"CXX": "g++"}, clear=False),
+            patch.object(
+                backend.subprocess,
+                "run",
+                return_value=types.SimpleNamespace(
+                    stdout="g++ (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0\n", stderr=""
+                ),
+            ),
+        ):
+            compiler, flags = backend.compiler_command()
+        self.assertEqual(compiler, "g++")
+        self.assertNotIn("-fdenormal-fp-math=ieee", flags)
+        self.assertIn("-fno-fast-math", flags)
+
+        with (
+            patch.dict(os.environ, {"CXX": "clang++"}, clear=False),
+            patch.object(
+                backend.subprocess,
+                "run",
+                return_value=types.SimpleNamespace(
+                    stdout="Apple clang version 17.0.0\n", stderr=""
+                ),
+            ),
+        ):
+            compiler, flags = backend.compiler_command()
+        self.assertEqual(compiler, "clang++")
+        self.assertIn("-fdenormal-fp-math=ieee", flags)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

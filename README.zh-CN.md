@@ -4,20 +4,23 @@
 
 AgentBuf 用于在 Python 工具之间交换定长数值表。生产者把记录打包成二进制数据和一条 JSON 引用。消费者用自己预先定义的字段和单位验收整批数据，通过后才能读取第一行。
 
-**M4.2 · 开发版 0.1.0rc2.dev0 · Python 3.11+ · macOS 和 Linux · 运行时仅依赖标准库**
+**M5.2 · 开发版 0.1.0rc2.dev0 · Python 3.11+ · macOS 和 Linux · 纯标准库 wheel + 可选 `agentbuf-native` C++23 扩展**
 
 如果两个工具共享目录或已有传输字节的通道，又需要严格核对字段名、类型、顺序和单位，就可以使用 AgentBuf。例如，计时工具把测量记录交给统计工具，后者核对单位、计算总耗时，只把汇总结果返回给模型。
 
-[协议规范与固定向量](PROTOCOL.md) · [性能与消融实验](benchmarks/reports/m4.2/README.md)
+[协议规范与固定向量](PROTOCOL.md) · [M5.2 性能与三层调度基准](benchmarks/reports/m5.2/README.zh-CN.md)
 
 ## 本地构建与安装
 
-在 Git 仓库根目录用 [uv](https://docs.astral.sh/uv/) 运行。第一条命令在仓库外的临时环境构建并验收 wheel，全部通过后将同一份文件复制到 `dist/`。后续命令供本地安装使用。
+在 Git 仓库根目录用 [uv](https://docs.astral.sh/uv/) 运行。第一条命令在仓库外的临时环境构建并验收纯标准库 wheel，全部通过后将同一份文件复制到 `dist/`。如需启用大批量或常驻进程的原生加速，可另行从 `native/` 构建并安装独立可选包 `agentbuf-native`（需要 C++23 编译器及匹配的 CPython 头文件；大于 `16,384` 行时自动懒加载，或在常驻进程显式调用 `agentbuf.preload()`；未安装或在无 GIL 构建下自动回退纯 Python）。
 
 ```sh
 uv run --no-project python -B scripts/check_release.py
 uv venv .venv
 uv pip install --no-index --no-deps dist/agentbuf-0.1.0rc2.dev0-py3-none-any.whl
+# 可选 C++23 原生加速包：
+uv build --no-build-isolation --wheel --out-dir dist native
+uv pip install --no-index --no-deps dist/agentbuf_native-*.whl
 .venv/bin/python -I -c 'import agentbuf; print(agentbuf.__file__)'
 ```
 
@@ -114,6 +117,7 @@ JSON 引用包含引用版本、二进制格式、有序字段定义、行数、
 | `batch[i]` / `batch[start:stop]` | 返回单行元组或多行列表，支持负下标。 |
 | `batch.column("ms")` | 逐个返回单列标量，额外空间为常数级。 |
 | `batch.scan(["id", "score"])` | 按字段原顺序逐行返回元组。需要列表时使用 `to_list`。 |
+| `preload(*, required=False)` | 供常驻 worker 预加载可选 C++23 包 `agentbuf-native`（返回 `bool`；缺失且 `required=True` 时抛出 `ImportError`）。 |
 
 建议用 `with` 管理批次。关闭后仍可读取元数据和行数，读取数据或继续未结束的迭代器会触发 `ValueError`。
 
@@ -136,6 +140,8 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 第二条命令验证 8 MiB 内存边界，第三条命令流式发布百万行数据，再用稀疏文件验证 256 MiB 读取边界。第四条命令用管道连接两个进程，检查各自导入模块后由 `tracemalloc` 跟踪的 Python 分配峰值是否低于 8 MiB。三项资源检查均报告进程峰值 RSS。macOS 的单位为字节，Linux 的单位为 KiB。批次大小预算不包含解释器和内存分配开销。
 
 ## 性能
+
+[M5.2 基准报告](benchmarks/reports/m5.2/README.zh-CN.md)在 Apple M4 Pro（CPython 3.14.3）上对比了 `ace3751` 基线与 M5.2 纯 Python、自动三层调度和常驻预加载表现。纯 Python 100 行生成器打包（`pack_rows` + `dump_ref`）在首调（`159.42 µs -> 66.94 µs`）、次调（`49.42 µs -> 22.62 µs`）与稳态（`33.72 µs -> 15.56 µs`）分别提速 **58.0%**、**54.2%** 和 **53.9%**；安装 `agentbuf-native` 后，十万行混合型打包分别降至 `4.187 ms`（自动，−85.9%）与 `3.337 ms`（常驻，−88.7%）。
 
 [M4.2 消融实验](benchmarks/reports/m4.2/README.md)逐个回退优化过的模块，测量每项改动的影响。需要控制内存时使用 `column` 或 `scan`。连续切片和 `to_list` 直接解包为列表，会一次性分配所选的全部行。
 

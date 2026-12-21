@@ -2,6 +2,7 @@
 
 from .batch import Batch
 from .buffer import pack_rows, read_buffer
+from .codec import preload
 from .errors import (
     AgentBufError,
     IntegrityError,
@@ -30,6 +31,7 @@ __all__ = [
     "open_verified",
     "pack_rows",
     "parse_ref",
+    "preload",
     "publish",
     "read_buffer",
 ]

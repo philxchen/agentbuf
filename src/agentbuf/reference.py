@@ -1,14 +1,14 @@
 """Versioned JSON references, independent of the payload format."""
 
 import json
-import re
 from dataclasses import dataclass
 
-from .codec import FORMAT, Layout, Schema, check_budget, compact_json, valid_text
+from .codec import _LAYOUT_ID_CACHE, FORMAT, Layout, Schema, check_budget, valid_text
 from .errors import LimitError, PathError, StructureError, VersionError
 
 REF_VERSION = 1
 _REQUIRED = {"ref_version", "format", "schema", "rows", "nbytes", "sha256"}
+_HEX = "0123456789abcdef"
 
 
 def path_components(path: str) -> tuple[str, ...]:
@@ -54,8 +54,30 @@ class Reference:
             or self.nbytes != len(layout.header) + self.rows * layout.row.size
         ):
             raise StructureError("invalid_nbytes")
-        if type(self.sha256) is not str or not re.fullmatch("[0-9a-f]{64}", self.sha256):
+        if type(self.sha256) is not str or len(self.sha256) != 64 or self.sha256.strip(_HEX):
             raise StructureError("invalid_sha256")
+
+
+def make_ref(layout: Layout, path: str | None, rows: int, nbytes: int, sha256: str) -> Reference:
+    """Construct a validated Reference directly from trusted internal state."""
+    ref = object.__new__(Reference)
+    _SET_REF_VERSION(ref, REF_VERSION)
+    _SET_FORMAT(ref, FORMAT)
+    _SET_PATH(ref, path)
+    _SET_SCHEMA(ref, layout.schema)
+    _SET_ROWS(ref, rows)
+    _SET_NBYTES(ref, nbytes)
+    _SET_SHA256(ref, sha256)
+    return ref
+
+
+_SET_REF_VERSION = Reference.ref_version.__set__
+_SET_FORMAT = Reference.format.__set__
+_SET_PATH = Reference.path.__set__
+_SET_SCHEMA = Reference.schema.__set__
+_SET_ROWS = Reference.rows.__set__
+_SET_NBYTES = Reference.nbytes.__set__
+_SET_SHA256 = Reference.sha256.__set__
 
 
 def _unique_object(pairs):
@@ -117,8 +139,21 @@ def dump_ref(ref: Reference) -> bytes:
     """Serialize a reference as compact UTF-8, omitting absent paths."""
     if type(ref) is not Reference:
         raise TypeError("expected a Reference")
-    fields: dict[str, object] = {"ref_version": ref.ref_version, "format": ref.format}
-    if ref.path is not None:
-        fields["path"] = ref.path
-    fields.update(schema=ref.schema, rows=ref.rows, nbytes=ref.nbytes, sha256=ref.sha256)
-    return compact_json(fields)
+    schema = ref.schema
+    entry = _LAYOUT_ID_CACHE.get(id(schema))
+    layout = entry[1] if entry is not None and entry[0] is schema else Layout.build(schema)
+    tail = b',"rows":%d,"nbytes":%d,"sha256":"%s"}' % (
+        ref.rows,
+        ref.nbytes,
+        ref.sha256.encode("ascii"),
+    )
+    if ref.path is None:
+        return layout.ref_prefix + tail
+    path_json = json.dumps(ref.path, ensure_ascii=False).encode("utf-8")
+    return (
+        b'{"ref_version":1,"format":"ISRROW01","path":'
+        + path_json
+        + b',"schema":'
+        + layout.body
+        + tail
+    )
