@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Explicit `sync: bool = True` keyword argument on `publish(root, path, schema, rows, *, sync=True)` so callers on high-latency cloud disks can opt into `sync=False` for ephemeral same-host handoffs while keeping `0o400`, exclusive `os.link` commits, and full consumer verification.
+- `prune(root, directory=None, *, max_age_s=None, max_bytes=None, max_files=None, orphan_age_s=None)` and `PruneResult`: non-recursive, pinned-`dir_fd`, unlink-only retention cleanup for committed `AGBUF001` files and explicitly aged `.agentbuf-*` orphan temp files, preserving active read-only `mmap` handles (`SIGBUS`-safe) and ignoring non-`AGBUF001` or special files.
+- Pure-stdlib resident stdio MCP JSON-RPC 2.0 server (`examples/mcp_server.py`) with 5 composable tools (`collect_telemetry`, `filter_telemetry`, `summarize_telemetry`, `inspect_workspace`, `prune_workspace`), automatic workspace retention caps, multi-process stdio integration tests (`tests/test_mcp_server.py`), and resident vs. cold MCP benchmark (`benchmarks/mcp_handoff.py`).
+- Cloud-disk durability and `tmpfs` (`/dev/shm`) paired benchmark driver (`benchmarks/durability.py`), unit test (`benchmarks/test_durability.py`), and Linux CI `durability` job in `.github/workflows/benchmark.yml`.
+- Z3 SMT theorem `T3.3` and negative mutations `MUT9`/`MUT10` covering `sync=True` fsync enforcement and `prune()` unlink-only / foreign-file / live-temp safety (`12/12` UNSAT theorems, `10/10` SAT negative mutations), plus Hypothesis `mmap` + `prune()` lifecycle checks and multi-process concurrent `publish` + `mmap` + `prune` tests.
+
+### Changed
+
+- Replaced `secrets.token_hex(16)` with `os.urandom(16).hex()` in `src/agentbuf/storage.py` to drop eager `secrets`/`random`/`hmac`/`base64` imports and cut pure `import agentbuf` cold startup overhead (~29% on Apple M4 Pro) without changing protocol behavior or entropy.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added

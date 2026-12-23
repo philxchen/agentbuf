@@ -65,6 +65,51 @@ def compete(root, index, barrier):
         sys.exit(errno.EEXIST)
 
 
+def _stress_publisher(root, worker_id, rounds, n_rows, barrier, ref_queue):
+    rows = [(worker_id * 1_000_000 + i, i % 50, float(i)) for i in range(n_rows)]
+    barrier.wait(timeout=20)
+    for r in range(rounds):
+        ref = publish(root, f"batches/w{worker_id}-{r}.bin", SCHEMA, rows, sync=False)
+        ref_queue.put((worker_id, dump_ref(ref)))
+
+
+def _stress_reader(root, n_rows, ref_queue, stats_queue):
+    expected_ms = sum(i % 50 for i in range(n_rows))
+    opened = 0
+    gone_before_open = 0
+    while True:
+        item = ref_queue.get(timeout=30)
+        if item is None:
+            break
+        worker_id, wire = item
+        try:
+            with open_verified(root, wire, expected_schema=SCHEMA) as batch:
+                if not isinstance(batch._data, mmap.mmap):
+                    raise RuntimeError("expected mmap for >1 MiB batch")
+                if batch[0] != (worker_id * 1_000_000, 0, 0.0):
+                    raise RuntimeError("first row mismatch")
+                if batch[-1] != (worker_id * 1_000_000 + n_rows - 1, (n_rows - 1) % 50, float(n_rows - 1)):
+                    raise RuntimeError("last row mismatch")
+                if sum(batch.column("ms")) != expected_ms:
+                    raise RuntimeError("column sum mismatch")
+                opened += 1
+        except FileNotFoundError:
+            gone_before_open += 1
+    stats_queue.put((opened, gone_before_open))
+
+
+def _stress_pruner(root, barrier, stop_event, stats_queue):
+    barrier.wait(timeout=20)
+    removed = 0
+    orphans = 0
+    while not stop_event.is_set():
+        res = prune(root, "batches", max_files=2, orphan_age_s=3600)
+        removed += res.removed_files
+        orphans += res.removed_orphans
+    res = prune(root, "batches", max_files=2, orphan_age_s=3600)
+    stats_queue.put((removed + res.removed_files, orphans + res.removed_orphans))
+
+
 class StorageTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -700,3 +745,67 @@ sys.exit(1)
             res = prune(self.root, "batches", max_files=0)
         self.assertEqual(res, PruneResult(0, 0, 0, 0, 0))
         self.assertEqual(list(self.parent.iterdir()), [])
+
+    def test_multiprocess_concurrent_publish_mmap_and_prune(self):
+        ctx = multiprocessing.get_context("spawn")
+        n_rows = 60_000  # 40 + 60,000 * 20 = 1,200,040 B > 1 MiB -> mmap path
+        n_pubs = 2
+        rounds = 3
+        barrier = ctx.Barrier(n_pubs + 1)
+        stop_event = ctx.Event()
+        ref_queue = ctx.Queue()
+        reader_stats = ctx.Queue()
+        pruner_stats = ctx.Queue()
+
+        pubs = [
+            ctx.Process(
+                target=_stress_publisher,
+                args=(self.root, wid, rounds, n_rows, barrier, ref_queue),
+            )
+            for wid in range(n_pubs)
+        ]
+        readers = [
+            ctx.Process(target=_stress_reader, args=(self.root, n_rows, ref_queue, reader_stats))
+            for _ in range(2)
+        ]
+        pruner = ctx.Process(
+            target=_stress_pruner, args=(self.root, barrier, stop_event, pruner_stats)
+        )
+        all_procs = [*pubs, *readers, pruner]
+        try:
+            for proc in all_procs:
+                proc.start()
+            for pub in pubs:
+                pub.join(timeout=30)
+                self.assertEqual(pub.exitcode, 0)
+            for _ in readers:
+                ref_queue.put(None)
+            for reader in readers:
+                reader.join(timeout=30)
+                self.assertEqual(reader.exitcode, 0)
+            stop_event.set()
+            pruner.join(timeout=20)
+            self.assertEqual(pruner.exitcode, 0)
+
+            total_opened = 0
+            total_gone = 0
+            for _ in readers:
+                opened, gone = reader_stats.get(timeout=5)
+                total_opened += opened
+                total_gone += gone
+            removed_files, removed_orphans = pruner_stats.get(timeout=5)
+            self.assertEqual(total_opened + total_gone, n_pubs * rounds)
+            self.assertEqual(removed_orphans, 0)
+
+            final = prune(self.root, "batches", max_files=2)
+            self.assertLessEqual(final.remaining_files, 2)
+            self.assertEqual(removed_files + final.removed_files + final.remaining_files, n_pubs * rounds)
+            leftover_temps = [p for p in self.parent.iterdir() if p.name.startswith(".agentbuf-")]
+            self.assertEqual(leftover_temps, [])
+        finally:
+            stop_event.set()
+            for proc in all_procs:
+                if proc.is_alive():
+                    proc.kill()
+                    proc.join()
+                proc.close()

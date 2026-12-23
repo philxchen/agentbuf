@@ -69,13 +69,12 @@ def _run_cold_pair(
         extra_args.append("--no-preload")
 
     t0 = time.perf_counter_ns()
-    p1 = subprocess.Popen(
+    with subprocess.Popen(
         [sys.executable, "-B", str(SERVER_SCRIPT), *extra_args],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-    )
-    try:
+    ) as p1:
         r1, req1_b, resp1_b = _send_rpc(
             p1,
             {
@@ -89,20 +88,15 @@ def _run_cold_pair(
         p1.stdin.close()
         if p1.wait(timeout=60) != 0:
             raise RuntimeError(p1.stderr.read().decode() if p1.stderr else "collect failed")
-    finally:
-        if p1.poll() is None:
-            p1.kill()
-            p1.wait()
     t1 = time.perf_counter_ns()
 
     ref_text = r1["result"]["content"][0]["text"]
-    p2 = subprocess.Popen(
+    with subprocess.Popen(
         [sys.executable, "-B", str(SERVER_SCRIPT), *extra_args],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-    )
-    try:
+    ) as p2:
         r2, req2_b, resp2_b = _send_rpc(
             p2,
             {
@@ -116,10 +110,6 @@ def _run_cold_pair(
         p2.stdin.close()
         if p2.wait(timeout=60) != 0:
             raise RuntimeError(p2.stderr.read().decode() if p2.stderr else "summarize failed")
-    finally:
-        if p2.poll() is None:
-            p2.kill()
-            p2.wait()
     t2 = time.perf_counter_ns()
 
     if r1["result"]["isError"] or r2["result"]["isError"]:
@@ -206,44 +196,44 @@ def run_benchmark(
         if not preload_native:
             extra_args.append("--no-preload")
 
-        proc = subprocess.Popen(
+        with subprocess.Popen(
             [sys.executable, "-B", str(SERVER_SCRIPT), *extra_args],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-        )
-        call_id = 1
-        try:
-            init_resp, _, _ = _send_rpc(
-                proc,
-                {
-                    "jsonrpc": "2.0",
-                    "id": call_id,
-                    "method": "initialize",
-                    "params": {"protocolVersion": "2025-03-26"},
-                },
-            )
-            call_id += 1
-            if "result" not in init_resp:
-                raise RuntimeError(f"initialize failed: {init_resp}")
+        ) as proc:
+            call_id = 1
+            try:
+                init_resp, _, _ = _send_rpc(
+                    proc,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": call_id,
+                        "method": "initialize",
+                        "params": {"protocolVersion": "2025-03-26"},
+                    },
+                )
+                call_id += 1
+                if "result" not in init_resp:
+                    raise RuntimeError(f"initialize failed: {init_resp}")
 
-            for _ in range(warmup_rounds):
-                for n in scales:
-                    _run_resident_pair(proc, n, call_id)
-                    call_id += 2
-                    _run_cold_pair(root, n, sync=sync, preload_native=preload_native)
+                for _ in range(warmup_rounds):
+                    for n in scales:
+                        _run_resident_pair(proc, n, call_id)
+                        call_id += 2
+                        _run_cold_pair(root, n, sync=sync, preload_native=preload_native)
 
-            for r in range(1, rounds + 1):
-                for n in scales:
-                    res = _run_resident_pair(proc, n, call_id)
-                    call_id += 2
-                    resident_samples.append({"round": r, "rows": n, **res})
-                    cold = _run_cold_pair(root, n, sync=sync, preload_native=preload_native)
-                    cold_samples.append({"round": r, "rows": n, **cold})
-        finally:
-            if proc.stdin and not proc.stdin.closed:
-                proc.stdin.close()
-            proc.wait(timeout=15)
+                for r in range(1, rounds + 1):
+                    for n in scales:
+                        res = _run_resident_pair(proc, n, call_id)
+                        call_id += 2
+                        resident_samples.append({"round": r, "rows": n, **res})
+                        cold = _run_cold_pair(root, n, sync=sync, preload_native=preload_native)
+                        cold_samples.append({"round": r, "rows": n, **cold})
+            finally:
+                if proc.stdin and not proc.stdin.closed:
+                    proc.stdin.close()
+                proc.wait(timeout=15)
 
     s1 = audit_jitter.sample_proc_stat()
     comparisons = []
