@@ -26,6 +26,7 @@ This directory holds the `AGBUF001` benchmark drivers, standard-library audit sc
 | [agent_ablation.py](agent_ablation.py) | Agent pipeline ablation: 2x2 context footprint, 24-case anomaly interception, local tool latency, and optional `--mode llm` harness |
 | [micro_ablation.py](micro_ablation.py) | Stage micro-ablation covering encode, SHA-256, `fsync`/`os.link`, cold vs. warm `mmap`, resident vs. cold IPC, and fanout concurrency |
 | [durability.py](durability.py) | Same-host paired comparison of `publish(..., sync=True)` vs. `sync=False` across local/cloud disk and `tmpfs` (`/dev/shm`), plus cold import probes |
+| [mcp_handoff.py](mcp_handoff.py) | Resident stdio MCP server (`examples/mcp_server.py`) vs. cold one-shot subprocess JSON-RPC 2.0 round-trip benchmark across 100–1,000,000 rows |
 | [audit_jitter.py](audit_jitter.py) | Host stability telemetry (`/proc/stat` steal%, CPU pinning), quantile/IQR summaries, and paired drift checks |
 
 ## Audit and reproduce

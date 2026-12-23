@@ -115,9 +115,22 @@ PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --r
 
 The pipes carry 192 bytes and 222 bytes; `$root` holds `batches/demo.bin` (80 B) and `runs/timing.bin` (17,000,040 B). Use a fresh directory per run. On verification failure, the consumer exits nonzero and prints only the error code or exception name to stderr. See [test_handoff.py](tests/test_handoff.py) for tampered data, shifted unit, and wrong row count cases.
 
-### MCP tool-to-tool handoff
+### MCP tool-to-tool handoff and resident stdio MCP server
 
-[mcp_tools.py](examples/mcp_tools.py) demonstrates two local Model Context Protocol (MCP) JSON-RPC 2.0 tools passing 100,000 to 1,000,000 telemetry rows without flooding the LLM context window (and intercepting a simulated `ms` $\rightarrow$ `us` unit shift with `--tamper-unit`):
+[mcp_server.py](examples/mcp_server.py) is a pure-stdlib resident stdio Model Context Protocol (MCP) JSON-RPC 2.0 server that calls `agentbuf.preload()` once at startup and exposes four composable tools (`collect_telemetry`, `filter_telemetry`, `summarize_telemetry`, `inspect_workspace`) over a server-owned workspace so raw numeric tables never enter the LLM context window:
+
+```json
+{
+  "mcpServers": {
+    "agentbuf": {
+      "command": "python3",
+      "args": ["-B", "examples/mcp_server.py", "--no-sync"]
+    }
+  }
+}
+```
+
+Pass `--root /path/to/workspace` to persist files across sessions (omitting `--root` uses a per-session `TemporaryDirectory` cleaned up on exit), and omit `--no-sync` when per-file `fsync` durability is required. For a standalone one-shot simulation, [mcp_tools.py](examples/mcp_tools.py) demonstrates a single collect-and-summarize round-trip (including `--tamper-unit` for `ms` $\rightarrow$ `us` interception):
 
 ```sh
 PYTHONPATH=src uv --no-cache run --no-project python -B examples/mcp_tools.py --rows 1000000

@@ -26,6 +26,7 @@
 | [agent_ablation.py](agent_ablation.py) | Agent 流程消融：2x2 上下文体积、24 项异常拦截率、本地工具延迟与可选 `--mode llm` 实测 |
 | [micro_ablation.py](micro_ablation.py) | 系统微基准消融：编码、SHA-256、`fsync`/`os.link`、冷热 `mmap`、常驻/冷启动 IPC 与并发扇出 |
 | [durability.py](durability.py) | 同机配对对比本地/云盘与 `tmpfs`（`/dev/shm`）上的 `publish(..., sync=True)` 与 `sync=False`，并测冷导入耗时 |
+| [mcp_handoff.py](mcp_handoff.py) | 常驻 stdio MCP 服务（`examples/mcp_server.py`）与冷启动单次子进程在 100–1,000,000 行上的 JSON-RPC 2.0 端到端延迟对比 |
 | [audit_jitter.py](audit_jitter.py) | 主机稳定性遥测（`/proc/stat` steal%、绑核）、分位数/IQR 统计与配对漂移审计 |
 
 ## 审计与复现

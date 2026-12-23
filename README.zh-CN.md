@@ -115,9 +115,22 @@ PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --r
 
 两条命令通过管道分别传送 192 字节和 222 字节引用，并在 `$root` 下生成 `batches/demo.bin`（80 B）与 `runs/timing.bin`（17,000,040 B）。重复运行请新建目录。验收失败时消费者非零退出，只向 stderr 输出错误码或异常名。[test_handoff.py](tests/test_handoff.py) 覆盖了数据篡改、单位修改与行数不符等反例。
 
-### MCP 双工具交接示例
+### MCP 常驻 stdio 服务与双工具交接
 
-[mcp_tools.py](examples/mcp_tools.py) 演示了两个本地 Model Context Protocol (MCP) JSON-RPC 2.0 工具通过 Agent 上下文交接 10 万至 100 万行遥测数据（不在模型上下文中传递原始大数组，并支持用 `--tamper-unit` 演示 `ms` $\rightarrow$ `us` 单位漂移的 Fail-Closed 拦截）：
+[mcp_server.py](examples/mcp_server.py) 是一个纯标准库常驻 Model Context Protocol (MCP) JSON-RPC 2.0 stdio 服务：启动时调用一次 `agentbuf.preload()`，在服务端独占工作区内暴露 4 个可组合工具（`collect_telemetry`、`filter_telemetry`、`summarize_telemetry`、`inspect_workspace`），只通过上下文传递 ~230 字节 `Reference` 而避免原始大数组进入模型上下文，可直接挂载到支持 stdio MCP 的客户端：
+
+```json
+{
+  "mcpServers": {
+    "agentbuf": {
+      "command": "python3",
+      "args": ["-B", "examples/mcp_server.py", "--no-sync"]
+    }
+  }
+}
+```
+
+传入 `--root /path/to/workspace` 可跨会话保留文件（省略时默认使用随进程退出自动清理的 `TemporaryDirectory`）；需要每文件 `fsync` 落盘时去掉 `--no-sync`。如需单次独立演示，[mcp_tools.py](examples/mcp_tools.py) 演示了一次采集与汇总交接（支持 `--tamper-unit` 模拟 `ms` $\rightarrow$ `us` 单位漂移的 Fail-Closed 拦截）：
 
 ```sh
 PYTHONPATH=src uv --no-cache run --no-project python -B examples/mcp_tools.py --rows 1000000
