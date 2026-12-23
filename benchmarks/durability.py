@@ -7,12 +7,10 @@ Uses only the Python standard library and outputs raw.json, summary.json, and su
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import os
 import platform
 import random
-import resource
 import shutil
 import stat
 import statistics
@@ -30,13 +28,13 @@ if str(HERE.parent) not in sys.path:
 
 import audit_jitter
 
-BASE_SCHEMA = (
-    ("utc", "q", "unix_s"),
-    ("count", "i", "items"),
-    ("elapsed", "i", "ms"),
-    ("ok", "b", "bool"),
-)
-MIXED_SCHEMA = BASE_SCHEMA + (("score", "d", "ratio"),)
+BASE_SCHEMA = audit_jitter.BASE_SCHEMA
+MIXED_SCHEMA = audit_jitter.MIXED_SCHEMA
+_rss_bytes = audit_jitter.rss_bytes
+_make_rows = audit_jitter.make_rows
+_iter_rows = audit_jitter.iter_rows
+_expected_elapsed_sum = audit_jitter.expected_elapsed_sum
+_native_installed = audit_jitter.native_installed
 DEFAULT_CASES = (
     ("small", 100),
     ("small", 10_000),
@@ -44,33 +42,6 @@ DEFAULT_CASES = (
     ("mixed", 100_000),
     ("small", 1_000_000),
 )
-
-
-def _rss_bytes() -> int:
-    val = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return int(val if sys.platform == "darwin" else val * 1024)
-
-
-def _make_rows(n: int, *, mixed: bool) -> list[tuple]:
-    vals = (-0.0, 5e-324, 0.5, 1024.0)
-    if mixed:
-        return [(1_700_000_000 + i, i % 1000, i % 500, i % 2, vals[i % 4]) for i in range(n)]
-    return [(1_700_000_000 + i, i % 1000, i % 500, i % 2) for i in range(n)]
-
-
-def _iter_rows(n: int, *, mixed: bool):
-    vals = (-0.0, 5e-324, 0.5, 1024.0)
-    if mixed:
-        for i in range(n):
-            yield (1_700_000_000 + i, i % 1000, i % 500, i % 2, vals[i % 4])
-    else:
-        for i in range(n):
-            yield (1_700_000_000 + i, i % 1000, i % 500, i % 2)
-
-
-def _expected_elapsed_sum(n: int) -> int:
-    cycles, rem = divmod(n, 500)
-    return cycles * 124_750 + rem * (rem - 1) // 2
 
 
 def detect_fstype(path: Path) -> str:
@@ -103,13 +74,6 @@ def _can_use_dir(path: Path) -> bool:
         with tempfile.TemporaryDirectory(prefix="agentbuf-probe-", dir=path):
             return True
     except OSError:
-        return False
-
-
-def _native_installed() -> bool:
-    try:
-        return importlib.util.find_spec("agentbuf_native._native") is not None
-    except ModuleNotFoundError:
         return False
 
 
@@ -472,50 +436,34 @@ def main() -> int:
     ]
     rng = random.Random(args.seed)
 
+    def worker_cmd(storage_label: str, sync_flag: bool, kind: str, n: int) -> list[str]:
+        return [
+            sys.executable,
+            "-B",
+            str(HERE),
+            *pin_args,
+            "--worker-case",
+            args.dispatch,
+            storage_label,
+            str(roots[storage_label]),
+            "1" if sync_flag else "0",
+            kind,
+            str(n),
+        ]
+
     for w in range(args.warmup_rounds):
         warm_jobs = list(jobs)
         rng.shuffle(warm_jobs)
-        for storage_label, sync_flag, kind, n in warm_jobs:
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-B",
-                    str(HERE),
-                    *pin_args,
-                    "--worker-case",
-                    args.dispatch,
-                    storage_label,
-                    str(roots[storage_label]),
-                    "1" if sync_flag else "0",
-                    kind,
-                    str(n),
-                ],
-                check=True,
-                stdout=subprocess.DEVNULL,
-            )
+        for job in warm_jobs:
+            subprocess.run(worker_cmd(*job), check=True, stdout=subprocess.DEVNULL)
         print(f"[durability] completed warmup {w + 1}/{args.warmup_rounds}", flush=True)
 
     samples = []
     for r in range(1, args.rounds + 1):
         round_jobs = list(jobs)
         rng.shuffle(round_jobs)
-        for storage_label, sync_flag, kind, n in round_jobs:
-            res = subprocess.check_output(
-                [
-                    sys.executable,
-                    "-B",
-                    str(HERE),
-                    *pin_args,
-                    "--worker-case",
-                    args.dispatch,
-                    storage_label,
-                    str(roots[storage_label]),
-                    "1" if sync_flag else "0",
-                    kind,
-                    str(n),
-                ],
-                text=True,
-            )
+        for job in round_jobs:
+            res = subprocess.check_output(worker_cmd(*job), text=True)
             samples.append({"round": r, **json.loads(res)})
         print(f"[durability] completed round {r}/{args.rounds}", flush=True)
 

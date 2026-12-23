@@ -618,57 +618,32 @@ def check_publish_atomicity(
     tmp_after_link_fail = z3.If(pre_unlink_ok, z3.BoolVal(False), tmp_exists_1)
 
     # Step 4 & 5: post-commit cleanup: unlink(tmp) then close(parent_dir)
-    if unsafe_post_link_rollback:
-        # Mutated unsafe publish rolls back target on cleanup failure
-        target_final = z3.If(
-            z3.And(link_succeeded, z3.Or(z3.Not(post_unlink_ok), z3.Not(close_dir_ok))),
-            z3.BoolVal(False),
-            target_after_link,
-        )
-        outcome = z3.If(
-            z3.Not(mkstemp_ok),
+    cleanup_failed = z3.Or(z3.Not(post_unlink_ok), z3.Not(close_dir_ok))
+    target_final = (
+        z3.If(z3.And(link_succeeded, cleanup_failed), z3.BoolVal(False), target_after_link)
+        if unsafe_post_link_rollback
+        else target_after_link
+    )
+    cleanup_outcome = (
+        PO["PUB_PRE_COMMIT_ERR"] if unsafe_post_link_rollback else PO["PUB_CLEANUP_COMMITTED_ERR"]
+    )
+    outcome = z3.If(
+        z3.Not(mkstemp_ok),
+        PO["PUB_PRE_COMMIT_ERR"],
+        z3.If(
+            z3.Not(write_and_sync_ok),
             PO["PUB_PRE_COMMIT_ERR"],
             z3.If(
-                z3.Not(write_and_sync_ok),
-                PO["PUB_PRE_COMMIT_ERR"],
+                target_existed_before,
+                PO["PUB_EXISTS_ERR"],
                 z3.If(
-                    target_existed_before,
-                    PO["PUB_EXISTS_ERR"],
-                    z3.If(
-                        z3.Not(link_io_ok),
-                        PO["PUB_PRE_COMMIT_ERR"],
-                        z3.If(
-                            z3.Or(z3.Not(post_unlink_ok), z3.Not(close_dir_ok)),
-                            PO["PUB_PRE_COMMIT_ERR"],
-                            PO["PUB_OK"],
-                        ),
-                    ),
+                    z3.Not(link_io_ok),
+                    PO["PUB_PRE_COMMIT_ERR"],
+                    z3.If(cleanup_failed, cleanup_outcome, PO["PUB_OK"]),
                 ),
             ),
-        )
-    else:
-        target_final = target_after_link
-        outcome = z3.If(
-            z3.Not(mkstemp_ok),
-            PO["PUB_PRE_COMMIT_ERR"],
-            z3.If(
-                z3.Not(write_and_sync_ok),
-                PO["PUB_PRE_COMMIT_ERR"],
-                z3.If(
-                    target_existed_before,
-                    PO["PUB_EXISTS_ERR"],
-                    z3.If(
-                        z3.Not(link_io_ok),
-                        PO["PUB_PRE_COMMIT_ERR"],
-                        z3.If(
-                            z3.Or(z3.Not(post_unlink_ok), z3.Not(close_dir_ok)),
-                            PO["PUB_CLEANUP_COMMITTED_ERR"],
-                            PO["PUB_OK"],
-                        ),
-                    ),
-                ),
-            ),
-        )
+        ),
+    )
 
     tmp_final = z3.If(
         z3.Not(mkstemp_ok),

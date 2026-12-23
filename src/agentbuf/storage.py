@@ -8,8 +8,8 @@ import math
 import os
 import stat
 import time
-from collections.abc import Iterator, Sequence
-from contextlib import ExitStack, contextmanager, suppress
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from mmap import ACCESS_READ, mmap
 from typing import Any, BinaryIO, TypeAlias
@@ -87,49 +87,40 @@ def _open_dir(root: str | bytes, parts: tuple[str, ...]) -> Iterator[int]:
         os.close(fd)
 
 
-@contextmanager
-def _parent(root: str | bytes, parts: tuple[str, ...]) -> Iterator[int]:
-    with _open_dir(root, parts[:-1]) as fd:
-        yield fd
+def _parent(root: str | bytes, parts: tuple[str, ...]) -> AbstractContextManager[int]:
+    return _open_dir(root, parts[:-1])
 
 
-def _stream_native_blocks(
+def _emit_native(
     stream: BinaryIO,
     digest: Any,
     native: Any,
     layout: Layout,
-    it: Iterator[Any],
+    rows: Any,
     block_rows: int,
+    *,
+    is_seq: bool,
 ) -> int:
     total = 0
+    if is_seq:
+        while total < len(rows):
+            block, packed = pack_seq_with_native(
+                native, layout, rows, total, min(block_rows, len(rows) - total)
+            )
+            if not packed:
+                break
+            stream.write(block)
+            digest.update(block)
+            total += packed
+        return total
     while True:
-        block, packed = pack_with_native(native, layout, it, block_rows)
+        block, packed = pack_with_native(native, layout, rows, block_rows)
         if packed:
             stream.write(block)
             digest.update(block)
             total += packed
         if packed < block_rows:
             return total
-
-
-def _stream_native_seq(
-    stream: BinaryIO,
-    digest: Any,
-    native: Any,
-    layout: Layout,
-    seq: Sequence[Any],
-    block_rows: int,
-) -> int:
-    total = 0
-    while total < len(seq):
-        step = min(block_rows, len(seq) - total)
-        block, packed = pack_seq_with_native(native, layout, seq, total, step)
-        if not packed:
-            break
-        stream.write(block)
-        digest.update(block)
-        total += packed
-    return total
 
 
 def _write(
@@ -153,12 +144,15 @@ def _write(
             native = get_native()
         count = 0
         if native is not None:
-            if is_seq:
-                count = _stream_native_seq(stream, digest, native, layout, rows, native_block_rows)  # type: ignore[arg-type]
-            else:
-                count = _stream_native_blocks(
-                    stream, digest, native, layout, iter(rows), native_block_rows
-                )
+            count = _emit_native(
+                stream,
+                digest,
+                native,
+                layout,
+                rows if is_seq else iter(rows),
+                native_block_rows,
+                is_seq=is_seq,
+            )
         else:
             it = iter(rows)
             tried_native = False
@@ -174,8 +168,8 @@ def _write(
                     tried_native = True
                     native = get_native()
                     if native is not None:
-                        count += _stream_native_blocks(
-                            stream, digest, native, layout, it, native_block_rows
+                        count += _emit_native(
+                            stream, digest, native, layout, it, native_block_rows, is_seq=False
                         )
                         break
         stream.flush()

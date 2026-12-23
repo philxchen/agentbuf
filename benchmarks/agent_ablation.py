@@ -17,7 +17,6 @@ Evaluates two modes:
 import argparse
 import csv
 import hashlib
-import importlib.util
 import io
 import json
 import math
@@ -44,25 +43,11 @@ if str(HERE.parent) not in sys.path:
 
 import audit_jitter
 
-BASE_SCHEMA = (
-    ("utc", "q", "unix_s"),
-    ("count", "i", "items"),
-    ("elapsed", "i", "ms"),
-    ("ok", "b", "bool"),
-)
-MIXED_SCHEMA = BASE_SCHEMA + (("score", "d", "ratio"),)
-
-
-def _make_rows(n: int, *, mixed: bool = False) -> list[tuple]:
-    vals = (-0.0, 5e-324, 0.5, 1024.0)
-    if mixed:
-        return [(1700000000 + i, i % 1000, i % 500, i % 2, vals[i % 4]) for i in range(n)]
-    return [(1700000000 + i, i % 1000, i % 500, i % 2) for i in range(n)]
-
-
-def _expected_elapsed_sum(n: int) -> int:
-    cycles, rem = divmod(n, 500)
-    return cycles * 124750 + rem * (rem - 1) // 2
+BASE_SCHEMA = audit_jitter.BASE_SCHEMA
+MIXED_SCHEMA = audit_jitter.MIXED_SCHEMA
+_make_rows = audit_jitter.make_rows
+_expected_elapsed_sum = audit_jitter.expected_elapsed_sum
+_native_available = audit_jitter.native_installed
 
 
 def _format_csv(schema: tuple, rows: list[tuple]) -> bytes:
@@ -1155,14 +1140,6 @@ def run_llm_ablation(args) -> dict:
         "summary": _summarize_llm_trials(trials),
         "trials": trials,
     }
-
-
-def _native_available() -> bool:
-    """Check whether agentbuf-native is importable without triggering lazy load."""
-    try:
-        return importlib.util.find_spec("agentbuf_native._native") is not None
-    except ModuleNotFoundError:
-        return False
 
 
 def main() -> int:

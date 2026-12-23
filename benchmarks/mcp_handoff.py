@@ -8,9 +8,7 @@ bytes, binary payload bytes, and process peak RSS.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
-import os
 import platform
 import subprocess
 import sys
@@ -29,13 +27,7 @@ import audit_jitter
 
 SERVER_SCRIPT = ROOT / "examples/mcp_server.py"
 DEFAULT_SCALES = (100, 10_000, 100_000, 1_000_000)
-
-
-def _native_installed() -> bool:
-    try:
-        return importlib.util.find_spec("agentbuf_native._native") is not None
-    except ModuleNotFoundError:
-        return False
+_native_installed = audit_jitter.native_installed
 
 
 def _rpc_bytes(obj: dict[str, Any]) -> bytes:
@@ -54,6 +46,16 @@ def _send_rpc(proc: subprocess.Popen[bytes], payload: dict[str, Any]) -> tuple[d
     return json.loads(reply_bytes.decode("utf-8")), len(req_bytes), len(reply_bytes)
 
 
+def _run_one_shot(cmd: list[str], payload: dict[str, Any]) -> tuple[dict[str, Any], int, int]:
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        resp, req_b, resp_b = _send_rpc(proc, payload)
+        assert proc.stdin is not None
+        proc.stdin.close()
+        if proc.wait(timeout=60) != 0:
+            raise RuntimeError(proc.stderr.read().decode() if proc.stderr else "mcp call failed")
+        return resp, req_b, resp_b
+
+
 def _run_cold_pair(
     root: Path,
     rows: int,
@@ -62,54 +64,33 @@ def _run_cold_pair(
     preload_native: bool,
 ) -> dict[str, Any]:
     """Spawn fresh server for collect_telemetry and fresh server for summarize_telemetry."""
-    extra_args = ["--root", str(root)]
+    cmd = [sys.executable, "-B", str(SERVER_SCRIPT), "--root", str(root)]
     if not sync:
-        extra_args.append("--no-sync")
+        cmd.append("--no-sync")
     if not preload_native:
-        extra_args.append("--no-preload")
+        cmd.append("--no-preload")
 
     t0 = time.perf_counter_ns()
-    with subprocess.Popen(
-        [sys.executable, "-B", str(SERVER_SCRIPT), *extra_args],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    ) as p1:
-        r1, req1_b, resp1_b = _send_rpc(
-            p1,
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {"name": "collect_telemetry", "arguments": {"rows": rows}},
-            },
-        )
-        assert p1.stdin is not None
-        p1.stdin.close()
-        if p1.wait(timeout=60) != 0:
-            raise RuntimeError(p1.stderr.read().decode() if p1.stderr else "collect failed")
+    r1, req1_b, resp1_b = _run_one_shot(
+        cmd,
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "collect_telemetry", "arguments": {"rows": rows}},
+        },
+    )
     t1 = time.perf_counter_ns()
-
     ref_text = r1["result"]["content"][0]["text"]
-    with subprocess.Popen(
-        [sys.executable, "-B", str(SERVER_SCRIPT), *extra_args],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    ) as p2:
-        r2, req2_b, resp2_b = _send_rpc(
-            p2,
-            {
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/call",
-                "params": {"name": "summarize_telemetry", "arguments": {"reference": ref_text}},
-            },
-        )
-        assert p2.stdin is not None
-        p2.stdin.close()
-        if p2.wait(timeout=60) != 0:
-            raise RuntimeError(p2.stderr.read().decode() if p2.stderr else "summarize failed")
+    r2, req2_b, resp2_b = _run_one_shot(
+        cmd,
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "summarize_telemetry", "arguments": {"reference": ref_text}},
+        },
+    )
     t2 = time.perf_counter_ns()
 
     if r1["result"]["isError"] or r2["result"]["isError"]:

@@ -5,16 +5,57 @@ from __future__ import annotations
 import argparse
 import csv
 import gc
+import importlib.util
 import json
 import os
 import platform
+import resource
 import shutil
 import statistics
 import subprocess
-import time
 import sys
+import time
 from contextlib import contextmanager
 from pathlib import Path
+
+BASE_SCHEMA = (
+    ("utc", "q", "unix_s"),
+    ("count", "i", "items"),
+    ("elapsed", "i", "ms"),
+    ("ok", "b", "bool"),
+)
+MIXED_SCHEMA = BASE_SCHEMA + (("score", "d", "ratio"),)
+_MIXED_FLOATS = (-0.0, 5e-324, 0.5, 1024.0)
+
+
+def rss_bytes() -> int:
+    val = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return int(val if sys.platform == "darwin" else val * 1024)
+
+
+def native_installed() -> bool:
+    try:
+        return importlib.util.find_spec("agentbuf_native._native") is not None
+    except ModuleNotFoundError:
+        return False
+
+
+def iter_rows(n: int, *, mixed: bool = False):
+    if mixed:
+        for i in range(n):
+            yield (1_700_000_000 + i, i % 1000, i % 500, i % 2, _MIXED_FLOATS[i % 4])
+    else:
+        for i in range(n):
+            yield (1_700_000_000 + i, i % 1000, i % 500, i % 2)
+
+
+def make_rows(n: int, *, mixed: bool = False) -> list[tuple]:
+    return list(iter_rows(n, mixed=mixed))
+
+
+def expected_elapsed_sum(n: int) -> int:
+    cycles, rem = divmod(n, 500)
+    return cycles * 124_750 + rem * (rem - 1) // 2
 
 
 def detect_cpu() -> str:
