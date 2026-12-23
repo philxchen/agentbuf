@@ -45,6 +45,7 @@ from agentbuf import (  # noqa: E402
     pack_rows,
     parse_ref,
     preload,
+    prune,
     publish,
     read_buffer,
 )
@@ -686,6 +687,10 @@ class PropertyTests(unittest.TestCase):
                 ref = publish(root, "life.bin", schema, rows, sync=sync)
                 with open_verified(root, ref, expected_schema=schema) as b:
                     raw_data = b._data
+                    # Unlinking while mapped must never trigger SIGBUS or invalidate live readers.
+                    pr = prune(root, max_files=0)
+                    self.assertEqual(pr.removed_files, 1)
+                    self.assertEqual(pr.remaining_files, 0)
                     col_it = b.column(schema[-1][0])
                     scan_it = b.scan([schema[0][0], schema[-1][0]])
                     done_it = b.column(schema[0][0], start=0, stop=min(2, actual_rows))

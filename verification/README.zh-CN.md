@@ -1,6 +1,6 @@
 # AgentBuf 验证与安全保障套件
 
-[![Z3 SMT](https://img.shields.io/badge/Z3%20SMT-11%20theorems%20%2B%209%20mutations-059669)](formal_proofs.py)
+[![Z3 SMT](https://img.shields.io/badge/Z3%20SMT-12%20theorems%20%2B%2010%20mutations-059669)](formal_proofs.py)
 [![Hypothesis](https://img.shields.io/badge/Hypothesis-differential%20%2B%2031%20codes-00B8E6)](test_properties.py)
 [![ASan + UBSan](https://img.shields.io/badge/C%2B%2B23-ASan%20%2B%20UBSan%20%2B%20fuzzer-FF7A1A)](run_sanitizers.py)
 
@@ -12,7 +12,7 @@
 
 ### 1. 受限作用域形式化模型证明（`verification/formal_proofs.py`）
 
-使用 Z3 SMT 对否定后的安全性质求解 `UNSAT`，证明精确整数算术、64 位位向量、IEEE 754 `FPSort(11, 53)` 及状态机迁移模型上的核心协议不变量。脚本内置 9 组负向变异自检，刻意破坏协议常量、IEEE 掩码、分块对齐、增长守卫、校验优先级、`sync=True` 刷盘约束与提交后回滚约束，要求 Z3 返回 `SAT` 反例；模型到代码一致性检查会从 Z3 提取见证并在真实运行的纯 Python `agentbuf` 与 `agentbuf-native` 上核验输出。
+使用 Z3 SMT 对否定后的安全性质求解 `UNSAT`，证明精确整数算术、64 位位向量、IEEE 754 `FPSort(11, 53)` 及状态机迁移模型上的核心协议不变量。脚本内置 10 组负向变异自检，刻意破坏协议常量、IEEE 掩码、分块对齐、增长守卫、校验优先级、`sync=True` 刷盘约束、提交后回滚约束以及 `prune()` 对非目标/在写临时文件的保护，要求 Z3 返回 `SAT` 反例；模型到代码一致性检查会从 Z3 提取见证并在真实运行的纯 Python `agentbuf` 与 `agentbuf-native` 上核验输出。
 
 ### 2. 基于性质的测试与差分对比（`verification/test_properties.py`）
 
@@ -40,6 +40,7 @@ Hypothesis 随机生成合法和对抗 Schema（`1..256` 列、Unicode 标识符
 | 31 个封闭 `AgentBufError` 错误码与严格 JSON 解析 | `T3.1`、`M2C` | `test_adversarial_parse_ref_*`、`test_adversarial_buffer_*` | `run_sanitizers.py` | `tests/test_reference.py`（`test_error_contract`） |
 | 纯 Python 与 C++23 在全部 6 个 `_NATIVE_EXPORTS` 上的逐字节等价 | `M2C` | `test_differential_*`、`test_all_six_native_exports_exercised` | `run_sanitizers.py` | `tests/test_dispatch.py`、`tests/test_differential.py`、`native/tests/` |
 | POSIX 路径隔离、`sync=True`/`False` 提交语义、提交前清理、`FileExistsError` 与 `PublishCommittedError` 持久性 | `T3.2`、`MUT8`、`MUT9`、`M2C` | `test_adversarial_buffer_and_path_*`、`test_batch_lifecycle_*` | —（纯 Python POSIX 层） | `tests/test_storage.py` |
+| 只 `unlink` 的 `prune()` 回收、在读 `mmap` 防 `SIGBUS` 及非 `AGBUF001`/活跃临时文件保护 | `T3.3`、`MUT10`、`M2C` | `test_batch_lifecycle_*` | —（纯 Python POSIX 层） | `tests/test_storage.py`、`tests/test_mcp_server.py` |
 | `Batch` 关闭失效、`mmap` 释放与 CPython 引用计数稳定性 | — | `test_batch_lifecycle_*`、`test_native_refcount_stability` | `run_sanitizers.py` | `tests/test_batch.py`、`native/tests/test_agentbuf_native.py` |
 | 零第三方运行时依赖与零 `verification/` 打包污染 | — | — | — | `scripts/check_release.py`、CI wheel 审计 |
 

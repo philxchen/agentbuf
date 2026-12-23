@@ -3,17 +3,19 @@
 Uses only the Python 3.11+ standard library and communicates via newline-delimited
 JSON-RPC 2.0 over stdin/stdout (diagnostics go strictly to stderr).
 
-Exposes four composable tools over a server-owned workspace directory:
+Exposes five composable tools over a server-owned workspace directory:
   1. `collect_telemetry`   -> streams N rows to `<root>/runs/<id>.bin`, returns ~230 B Reference
   2. `filter_telemetry`    -> verifies Reference, streams filtered rows to a new immutable file
   3. `summarize_telemetry` -> verifies Reference over read-only mmap, returns O(1)-memory summary
   4. `inspect_workspace`   -> reports committed files, total bytes, and orphan temp-file count
+  5. `prune_workspace`     -> unlinks aged or excess AGBUF001 files safely without truncating
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import tempfile
@@ -21,7 +23,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from agentbuf import AgentBufError, codec, dump_ref, open_verified, preload, publish
+from agentbuf import AgentBufError, codec, dump_ref, open_verified, preload, prune, publish
 
 SERVER_NAME = "agentbuf-mcp"
 SERVER_VERSION = "0.1.0"
@@ -151,6 +153,39 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "prune_workspace",
+        "description": (
+            "Safely unlink aged or excess AGBUF001 files in runs/ using dir_fd without truncating "
+            "open read-only mmap handles (SIGBUS-safe)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "max_age_s": {
+                    "type": ["number", "null"],
+                    "minimum": 0,
+                    "description": "Unlink committed AGBUF001 files at least this many seconds old.",
+                },
+                "max_bytes": {
+                    "type": ["integer", "null"],
+                    "minimum": 0,
+                    "description": "Evict oldest committed files until total bytes <= max_bytes.",
+                },
+                "max_files": {
+                    "type": ["integer", "null"],
+                    "minimum": 0,
+                    "description": "Evict oldest committed files until file count <= max_files.",
+                },
+                "orphan_age_s": {
+                    "type": ["number", "null"],
+                    "minimum": 0,
+                    "description": "Unlink .agentbuf-* orphan temp files at least this old.",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -171,6 +206,15 @@ def _require_optional_int(args: dict[str, Any], key: str) -> int | None:
     val = args[key]
     if type(val) is not int:
         raise TypeError(f"argument '{key}' must be an exact int or null")
+    return val
+
+
+def _require_optional_number(args: dict[str, Any], key: str) -> int | float | None:
+    if key not in args or args[key] is None:
+        return None
+    val = args[key]
+    if type(val) not in (int, float):
+        raise TypeError(f"argument '{key}' must be an int, float, or null")
     return val
 
 
@@ -216,7 +260,17 @@ def _tool_result(text: str, *, is_error: bool = False) -> dict[str, Any]:
 class AgentBufMCPServer:
     """Stateful resident MCP server pinned to one trusted workspace root."""
 
-    def __init__(self, root: Path, *, sync: bool = True, max_rows: int = 1_000_000) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        sync: bool = True,
+        max_rows: int = 1_000_000,
+        max_workspace_files: int | None = None,
+        max_workspace_bytes: int | None = None,
+        max_file_age_s: float | None = None,
+        orphan_age_s: float | None = None,
+    ) -> None:
         if type(sync) is not bool:
             raise TypeError("sync must be a bool")
         if type(max_rows) is not int or max_rows < 0:
@@ -226,6 +280,26 @@ class AgentBufMCPServer:
         self.runs_dir.mkdir(parents=True, exist_ok=True)
         self.sync = sync
         self.max_rows = max_rows
+        self.max_workspace_files = max_workspace_files
+        self.max_workspace_bytes = max_workspace_bytes
+        self.max_file_age_s = max_file_age_s
+        self.orphan_age_s = orphan_age_s
+
+    def _auto_prune(self) -> None:
+        if (
+            self.max_workspace_files is not None
+            or self.max_workspace_bytes is not None
+            or self.max_file_age_s is not None
+            or self.orphan_age_s is not None
+        ):
+            prune(
+                self.root,
+                "runs",
+                max_age_s=self.max_file_age_s,
+                max_bytes=self.max_workspace_bytes,
+                max_files=self.max_workspace_files,
+                orphan_age_s=self.orphan_age_s,
+            )
 
     def _rel_path(self, prefix: str, batch_id: str | None) -> str:
         if batch_id is None:
@@ -245,6 +319,7 @@ class AgentBufMCPServer:
         rel_path = self._rel_path("telemetry", batch_id)
         schema = TAMPERED_UNIT_SCHEMA if tamper_unit else TELEMETRY_SCHEMA
         ref = publish(self.root, rel_path, schema, _telemetry_rows(rows, seed_offset), sync=self.sync)
+        self._auto_prune()
         return _tool_result(dump_ref(ref).decode("utf-8"))
 
     def _tool_filter(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -265,6 +340,7 @@ class AgentBufMCPServer:
             out_ref = publish(
                 self.root, rel_path, TELEMETRY_SCHEMA, filtered_rows(), sync=self.sync
             )
+        self._auto_prune()
         return _tool_result(dump_ref(out_ref).decode("utf-8"))
 
     def _tool_summarize(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -323,12 +399,32 @@ class AgentBufMCPServer:
         }
         return _tool_result(json.dumps(info, separators=(",", ":")))
 
+    def _tool_prune(self, args: dict[str, Any]) -> dict[str, Any]:
+        _check_allowed_keys(args, frozenset(("max_age_s", "max_bytes", "max_files", "orphan_age_s")))
+        res = prune(
+            self.root,
+            "runs",
+            max_age_s=_require_optional_number(args, "max_age_s"),
+            max_bytes=_require_optional_int(args, "max_bytes"),
+            max_files=_require_optional_int(args, "max_files"),
+            orphan_age_s=_require_optional_number(args, "orphan_age_s"),
+        )
+        summary = {
+            "removed_files": res.removed_files,
+            "removed_bytes": res.removed_bytes,
+            "removed_orphans": res.removed_orphans,
+            "remaining_files": res.remaining_files,
+            "remaining_bytes": res.remaining_bytes,
+        }
+        return _tool_result(json.dumps(summary, separators=(",", ":")))
+
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         handlers = {
             "collect_telemetry": self._tool_collect,
             "filter_telemetry": self._tool_filter,
             "summarize_telemetry": self._tool_summarize,
             "inspect_workspace": self._tool_inspect,
+            "prune_workspace": self._tool_prune,
         }
         handler = handlers.get(name)
         if handler is None:
@@ -461,19 +557,61 @@ def main() -> int:
         default=1_000_000,
         help="Maximum rows permitted per collect_telemetry call (default: 1000000).",
     )
+    parser.add_argument(
+        "--max-workspace-files",
+        type=int,
+        default=None,
+        help="Optional cap on committed AGBUF001 files retained in runs/ after each publish.",
+    )
+    parser.add_argument(
+        "--max-workspace-bytes",
+        type=int,
+        default=None,
+        help="Optional cap on total committed AGBUF001 bytes retained in runs/ after each publish.",
+    )
+    parser.add_argument(
+        "--max-file-age-s",
+        type=float,
+        default=None,
+        help="Optional age threshold (seconds) for auto-pruning committed files in runs/.",
+    )
+    parser.add_argument(
+        "--orphan-age-s",
+        type=float,
+        default=None,
+        help="Optional age threshold (seconds) for auto-pruning .agentbuf-* orphan temp files.",
+    )
     args = parser.parse_args()
     if args.max_rows < 0:
         parser.error("--max-rows must be nonnegative")
+    for flag, val in (
+        ("--max-workspace-files", args.max_workspace_files),
+        ("--max-workspace-bytes", args.max_workspace_bytes),
+    ):
+        if val is not None and val < 0:
+            parser.error(f"{flag} must be nonnegative")
+    for flag, val in (
+        ("--max-file-age-s", args.max_file_age_s),
+        ("--orphan-age-s", args.orphan_age_s),
+    ):
+        if val is not None and (not math.isfinite(val) or val < 0):
+            parser.error(f"{flag} must be finite and nonnegative")
 
     if not args.no_preload:
         preload(required=False)
 
+    retention = {
+        "max_workspace_files": args.max_workspace_files,
+        "max_workspace_bytes": args.max_workspace_bytes,
+        "max_file_age_s": args.max_file_age_s,
+        "orphan_age_s": args.orphan_age_s,
+    }
     if args.root is not None:
-        server = AgentBufMCPServer(args.root, sync=not args.no_sync, max_rows=args.max_rows)
+        server = AgentBufMCPServer(args.root, sync=not args.no_sync, max_rows=args.max_rows, **retention)
         return serve_stdio(server)
 
     with tempfile.TemporaryDirectory(prefix="agentbuf-mcp-server-") as tmp:
-        server = AgentBufMCPServer(Path(tmp), sync=not args.no_sync, max_rows=args.max_rows)
+        server = AgentBufMCPServer(Path(tmp), sync=not args.no_sync, max_rows=args.max_rows, **retention)
         return serve_stdio(server)
 
 

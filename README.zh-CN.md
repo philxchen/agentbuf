@@ -117,20 +117,20 @@ PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --r
 
 ### MCP 常驻 stdio 服务与双工具交接
 
-[mcp_server.py](examples/mcp_server.py) 是一个纯标准库常驻 Model Context Protocol (MCP) JSON-RPC 2.0 stdio 服务：启动时调用一次 `agentbuf.preload()`，在服务端独占工作区内暴露 4 个可组合工具（`collect_telemetry`、`filter_telemetry`、`summarize_telemetry`、`inspect_workspace`），只通过上下文传递 ~230 字节 `Reference` 而避免原始大数组进入模型上下文，可直接挂载到支持 stdio MCP 的客户端：
+[mcp_server.py](examples/mcp_server.py) 是一个纯标准库常驻 Model Context Protocol (MCP) JSON-RPC 2.0 stdio 服务：启动时调用一次 `agentbuf.preload()`，在服务端独占工作区内暴露 5 个可组合工具（`collect_telemetry`、`filter_telemetry`、`summarize_telemetry`、`inspect_workspace`、`prune_workspace`），只通过上下文传递 ~230 字节 `Reference` 而避免原始大数组进入模型上下文，可直接挂载到支持 stdio MCP 的客户端：
 
 ```json
 {
   "mcpServers": {
     "agentbuf": {
       "command": "python3",
-      "args": ["-B", "examples/mcp_server.py", "--no-sync"]
+      "args": ["-B", "examples/mcp_server.py", "--no-sync", "--max-workspace-files", "32"]
     }
   }
 }
 ```
 
-传入 `--root /path/to/workspace` 可跨会话保留文件（省略时默认使用随进程退出自动清理的 `TemporaryDirectory`）；需要每文件 `fsync` 落盘时去掉 `--no-sync`。如需单次独立演示，[mcp_tools.py](examples/mcp_tools.py) 演示了一次采集与汇总交接（支持 `--tamper-unit` 模拟 `ms` $\rightarrow$ `us` 单位漂移的 Fail-Closed 拦截）：
+传入 `--root /path/to/workspace` 可跨会话保留文件（省略时默认使用随进程退出自动清理的 `TemporaryDirectory`），传入 `--max-workspace-files` / `--max-workspace-bytes` 可自动执行防 `SIGBUS` 的只 `unlink` 淘汰，需要每文件 `fsync` 落盘时去掉 `--no-sync`。如需单次独立演示，[mcp_tools.py](examples/mcp_tools.py) 演示了一次采集与汇总交接（支持 `--tamper-unit` 模拟 `ms` $\rightarrow$ `us` 单位漂移的 Fail-Closed 拦截）：
 
 ```sh
 PYTHONPATH=src uv --no-cache run --no-project python -B examples/mcp_tools.py --rows 1000000
@@ -176,6 +176,7 @@ JSON 引用固定只有 5 个键：`version`（`1`）、`path`（内存批次为
 | `read_buffer(payload, ref, *, expected_schema, max_bytes=8_388_608)` | 核对内置 `bytes` 与内存 `Reference`（`path=None`）或原始 JSON `str`/`bytes`；传普通 `dict` 抛出 `TypeError`。 |
 | `publish(root, path, schema, rows, *, sync=True)` | 在 `root` 下流式写出 `0o400` 只读文件，默认 `sync=True` 时执行 `fsync`，并以 `os.link` 提交。 |
 | `open_verified(root, ref, *, expected_schema, max_bytes=268_435_456)` | 以 `O_DIRECTORY \| O_NOFOLLOW` 遍历目录、`O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK` 打开并校验 `S_ISREG`，全部通过才返回 `Batch`。 |
+| `prune(root, directory=None, *, max_age_s=None, max_bytes=None, max_files=None, orphan_age_s=None)` | 在固定单个目录内只做 `unlink`（不原地截断）淘汰过期或超配额 `AGBUF001` 文件及显式超龄 `.agentbuf-*` 孤儿临时文件，不触发在读 `mmap` 的 `SIGBUS`。 |
 | `dump_ref(ref)` / `parse_ref(raw, *, max_ref_bytes=131_072)` | 在不可变引用与紧凑 UTF-8 JSON 间转换，解析时拒绝任意深度的重复键。 |
 | `batch[i]` / `batch[start:stop]` | 返回单行元组或多行列表，支持负下标，拒绝 `bool`。 |
 | `batch.column(name, *, start=None, stop=None)` | 按 O(1) 额外内存惰性产出单列标量。 |
@@ -189,7 +190,7 @@ JSON 引用固定只有 5 个键：`version`（`1`）、`path`（内存批次为
 - 内存批次（`pack_rows` / `read_buffer`）默认上限为 8 MiB（含 40 字节头），双方均可通过 `max_bytes` 调整。
 - `parse_ref` 默认上限为 128 KiB UTF-8 JSON；schema 最多 256 列，规范 JSON 不超过 65,536 字节。
 - `open_verified` 默认上限为 256 MiB（`max_bytes=None` 可取消上限）；大于 1 MiB 的文件走只读 `mmap`。`publish` 需要支持硬链接的本地文件系统。
-- v0.1 非目标：变长字符串、嵌套对象、内置压缩、网络拉取、发送方鉴权及共享文件自动清理。缺失值可通过显式有效性标志列（例如 `("score_valid", "b", "flag")`）表达。
+- `AGBUF001` 核心非目标：变长字符串、嵌套对象、内置压缩、网络拉取与带外发送方鉴权。缺失值可通过显式有效性标志列（例如 `("score_valid", "b", "flag")`）表达；工作区回收由调用方按需通过 `prune()` 或会话级临时目录管理。
 
 ## 本地构建与安装
 
@@ -239,7 +240,7 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 
 | 验证层 | 脚本 | 覆盖范围 |
 | --- | --- | --- |
-| Z3 SMT 模型证明 | [formal_proofs.py](verification/formal_proofs.py) | 列偏移与步长边界（`1..256` 列、`u64` 不回绕、`1 MiB` 分块对齐）、`PY_SSIZE_T_MAX` 容量边界、IEEE 754 `binary64` 位掩码、9 步优先级、POSIX `sync`/提交持久性、9 组反空洞负向变异与模型到代码核验 |
+| Z3 SMT 模型证明 | [formal_proofs.py](verification/formal_proofs.py) | 列偏移与步长边界（`1..256` 列、`u64` 不回绕、`1 MiB` 分块对齐）、`PY_SSIZE_T_MAX` 容量边界、IEEE 754 `binary64` 位掩码、9 步优先级、POSIX `sync`/提交持久性、`prune()` 防 `SIGBUS` 回收安全性、10 组反空洞负向变异与模型到代码核验 |
 | Hypothesis 性质差分 | [test_properties.py](verification/test_properties.py) | 随机 Schema、混合迭代器、`NATIVE_THRESHOLD` 边界、6 个原生导出符号与纯 Python 逐字节等价性、31 个封闭 `.code` 错误码、`Batch`/`mmap` 关闭失效与 CPython 引用计数稳定 |
 | 消毒器与 C++23 Fuzz | [run_sanitizers.py](verification/run_sanitizers.py)、[fuzz_native.cpp](verification/fuzz_native.cpp) | 使用 `-fsanitize=address,undefined` 编译测试 `_native.cpp`，并对共享生产头文件 [`_kernels.hpp`](native/src/agentbuf_native/_kernels.hpp) 执行模糊测试 |
 

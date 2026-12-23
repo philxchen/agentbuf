@@ -37,12 +37,14 @@ from agentbuf import (
     IntegrityError,
     LimitError,
     PathError,
+    PruneResult,
     PublishCommittedError,
     StructureError,
     ValueDomainError,
     dump_ref,
     open_verified,
     parse_ref,
+    prune,
     publish,
 )
 
@@ -553,3 +555,148 @@ sys.exit(1)
             open_verified(self.root, ref, expected_schema=SCHEMA)
         self.assertIs(error.exception, failure)
         self.assertTrue(mapping.closed)
+
+    def test_prune_inventory_age_files_bytes_and_oldest_first(self):
+        import time
+
+        refs = []
+        now_ns = time.time_ns()
+        for idx, name in enumerate(("a.bin", "b.bin", "c.bin")):
+            ref = publish(self.root, f"batches/{name}", SCHEMA, ROWS)
+            refs.append(ref)
+            # Stagger mtimes strictly: a oldest (-300s), b middle (-100s), c newest (-10s).
+            offset_ns = (300 - idx * 145) * 1_000_000_000
+            os.utime(self.parent / name, ns=(now_ns - offset_ns, now_ns - offset_ns))
+
+        # Dry-run inventory with no caps deletes nothing.
+        inv = prune(self.root, "batches")
+        self.assertEqual(inv, PruneResult(0, 0, 0, 3, 3 * len(DATA)))
+
+        # max_files=2 evicts oldest (a.bin).
+        r1 = prune(self.root, "batches", max_files=2)
+        self.assertEqual(r1, PruneResult(1, len(DATA), 0, 2, 2 * len(DATA)))
+        self.assertEqual({p.name for p in self.parent.iterdir()}, {"b.bin", "c.bin"})
+
+        # max_bytes=len(DATA) evicts next oldest (b.bin), keeping c.bin.
+        r2 = prune(self.root, "batches", max_bytes=len(DATA))
+        self.assertEqual(r2, PruneResult(1, len(DATA), 0, 1, len(DATA)))
+        self.assertEqual({p.name for p in self.parent.iterdir()}, {"c.bin"})
+
+        # max_age_s=5 expires c.bin (mtime -10s).
+        r3 = prune(self.root, "batches", max_age_s=5)
+        self.assertEqual(r3, PruneResult(1, len(DATA), 0, 0, 0))
+        self.assertEqual(list(self.parent.iterdir()), [])
+
+    def test_prune_preserves_non_agbuf_special_files_subdirs_and_fresh_orphans(self):
+        import time
+
+        publish(self.root, "batches/demo.bin", SCHEMA, ROWS)
+        outside = self.root / "outside.bin"
+        publish(self.root, "outside.bin", SCHEMA, ROWS)
+
+        # Non-AGBUF001 regular files (>= 40 B and < 40 B), subdir with AGBUF001, symlink, FIFO.
+        notes = self.parent / "notes.txt"
+        notes.write_bytes(b"NOT_AGBUF_PAYLOAD" * 5)
+        tiny = self.parent / "tiny.txt"
+        tiny.write_bytes(b"hi")
+        nested = self.parent / "nested"
+        nested.mkdir()
+        publish(self.root, "batches/nested/inner.bin", SCHEMA, ROWS)
+        link = self.parent / "link.bin"
+        link.symlink_to(outside)
+        fifo = self.parent / "pipe.bin"
+        os.mkfifo(fifo)
+
+        # One fresh temp file and one aged orphan temp file.
+        live_tmp = self.parent / ".agentbuf-live"
+        live_tmp.write_bytes(b"AGBUF001" + b"\x00" * 40)
+        stale_tmp = self.parent / ".agentbuf-stale"
+        stale_tmp.write_bytes(b"partial")
+        old_ns = time.time_ns() - 7200 * 1_000_000_000
+        os.utime(stale_tmp, ns=(old_ns, old_ns))
+
+        # Without orphan_age_s, only committed AGBUF001 demo.bin is unlinked.
+        r1 = prune(self.root, "batches", max_files=0)
+        self.assertEqual(r1, PruneResult(1, len(DATA), 0, 0, 0))
+        self.assertFalse((self.parent / "demo.bin").exists())
+        self.assertTrue(notes.is_file() and tiny.is_file())
+        self.assertTrue((nested / "inner.bin").is_file())
+        self.assertTrue(link.is_symlink() and outside.is_file())
+        self.assertTrue(stat.S_ISFIFO(os.lstat(fifo).st_mode))
+        self.assertTrue(live_tmp.is_file() and stale_tmp.is_file())
+
+        # With orphan_age_s=3600, only stale_tmp is removed; live_tmp stays intact.
+        r2 = prune(self.root, "batches", orphan_age_s=3600)
+        self.assertEqual(r2, PruneResult(0, 0, 1, 0, 0))
+        self.assertTrue(live_tmp.is_file())
+        self.assertFalse(stale_tmp.exists())
+
+        # Root-level prune (directory=None) removes outside.bin without touching batches/.
+        r3 = prune(self.root, max_files=0)
+        self.assertEqual(r3, PruneResult(1, len(DATA), 0, 0, 0))
+        self.assertFalse(outside.exists())
+        self.assertTrue(self.parent.is_dir())
+
+    def test_prune_unlink_is_sigbus_safe_for_open_mmap_batch(self):
+        n = 60_000  # 40 + 60000 * 20 = 1,200,040 B > 1 MiB -> mmap path
+        rows = [(i, i % 50, float(i)) for i in range(n)]
+        ref = publish(self.root, "batches/big.bin", SCHEMA, rows, sync=False)
+        big_path = self.parent / "big.bin"
+        self.assertGreater(big_path.stat().st_size, MIB)
+
+        with open_verified(self.root, ref, expected_schema=SCHEMA) as batch:
+            mapping = batch._data
+            self.assertIsInstance(mapping, mmap.mmap)
+            res = prune(self.root, "batches", max_files=0)
+            self.assertEqual(res, PruneResult(1, 40 + 20 * n, 0, 0, 0))
+            self.assertFalse(big_path.exists())
+            # Backing inode stays alive until mmap closes -> full read succeeds with zero SIGBUS.
+            self.assertEqual(batch[0], (0, 0, 0.0))
+            self.assertEqual(batch[-1], (n - 1, (n - 1) % 50, float(n - 1)))
+            self.assertEqual(sum(batch.column("ms")), sum(i % 50 for i in range(n)))
+        self.assertTrue(mapping.closed)
+
+    def test_prune_validation_symlink_escape_and_concurrent_unlink(self):
+        missing = self.root / "missing"
+        for bad_age in (True, False, "10", IntSubclass(1)):
+            with self.assertRaises(TypeError):
+                prune(missing, max_age_s=bad_age)
+            with self.assertRaises(TypeError):
+                prune(missing, orphan_age_s=bad_age)
+        for bad_val in (-1, -0.5, float("nan"), float("inf"), float("-inf")):
+            with self.assertRaises(ValueError):
+                prune(missing, max_age_s=bad_val)
+            with self.assertRaises(ValueError):
+                prune(missing, orphan_age_s=bad_val)
+        for bad_cap in (True, 1.0, IntSubclass(1), -1):
+            err = ValueError if bad_cap == -1 else TypeError
+            with self.assertRaises(err):
+                prune(missing, max_files=bad_cap)
+            with self.assertRaises(err):
+                prune(missing, max_bytes=bad_cap)
+        with self.assertRaises(PathError):
+            prune("", max_files=0)
+        with self.assertRaises(StructureError):
+            prune(self.root, Path("batches"), max_files=0)
+        with self.assertRaises(FileNotFoundError):
+            prune(self.root, "no_such_dir", max_files=0)
+
+        publish(self.root, "batches/demo.bin", SCHEMA, ROWS)
+        (self.root / "alias").symlink_to(self.parent)
+        for bad_dir in ("", "/abs", "../x", "a//b", "alias", "batches/demo.bin"):
+            with self.subTest(directory=bad_dir), self.assertRaisesRegex(
+                PathError, "invalid_path_component"
+            ):
+                prune(self.root, bad_dir, max_files=0)
+
+        # Concurrent unlink (FileNotFoundError) is ignored without crashing or double-counting.
+        real_unlink = os.unlink
+
+        def race_unlink(path, *, dir_fd=None):
+            real_unlink(path, dir_fd=dir_fd)
+            raise FileNotFoundError(errno.ENOENT, "already gone", path)
+
+        with patch("os.unlink", race_unlink):
+            res = prune(self.root, "batches", max_files=0)
+        self.assertEqual(res, PruneResult(0, 0, 0, 0, 0))
+        self.assertEqual(list(self.parent.iterdir()), [])

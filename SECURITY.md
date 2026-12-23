@@ -24,7 +24,7 @@ AgentBuf is designed as a **fail-closed** boundary for passing fixed-width numer
 
 - **Sender authentication**: SHA-256 proves integrity relative to a trusted `Reference`, not sender identity. If an untrusted party can replace *both* the shared file and the JSON reference channel, authenticate the sender or sign references out of band.
 - **Immutability while mapped**: Files larger than 1 MiB are opened via read-only `mmap`. Callers must not truncate or overwrite published files in place while any reader holds an open `Batch` (concurrent external truncation of a mapped file can trigger OS signals such as `SIGBUS`).
-- **Retention cleanup**: `publish` does not automatically delete committed files; workspace lifecycle and retention belong to the caller.
+- **Retention cleanup**: `publish` never deletes files automatically; callers control retention explicitly via session-scoped temporary directories or `prune()` (which uses pinned `dir_fd` `os.unlink` only, never truncating in place so active read-only `mmap` handles stay `SIGBUS`-free, and never deleting non-`AGBUF001` files or live `.agentbuf-*` temporary files).
 
 ## Reporting a Vulnerability
 

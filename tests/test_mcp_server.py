@@ -119,6 +119,7 @@ class MCPServerTests(unittest.TestCase):
                         "filter_telemetry",
                         "summarize_telemetry",
                         "inspect_workspace",
+                        "prune_workspace",
                     },
                 )
 
@@ -176,6 +177,39 @@ class MCPServerTests(unittest.TestCase):
                 self.assertEqual(ws["committed_files"], 7)
                 self.assertEqual(ws["orphan_temp_files"], 0)
                 self.assertTrue(ws["sync"])
+
+                # Prune workspace via MCP tool down to 2 files safely.
+                pruned = json.loads(
+                    client.call_tool("prune_workspace", {"max_files": 2})["content"][0]["text"]
+                )
+                self.assertEqual(pruned["removed_files"], 5)
+                self.assertEqual(pruned["remaining_files"], 2)
+                self.assertEqual(pruned["removed_orphans"], 0)
+
+                rc, stderr = client.close()
+                self.assertEqual(rc, 0)
+                self.assertEqual(stderr, b"")
+
+    def test_auto_retention_cap_and_sigbus_safe_mmap_during_prune(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            with _MCPStdioClient("--root", str(root), "--no-sync", "--max-workspace-files", "2") as client:
+                # Collect a >1 MiB batch (~1.7 MB) so open_verified uses mmap.
+                big = client.call_tool("collect_telemetry", {"rows": 100_000, "batch_id": "big"})
+                self.assertFalse(big["isError"])
+                big_ref = parse_ref(big["content"][0]["text"])
+
+                with open_verified(root, big_ref, expected_schema=TELEMETRY_SCHEMA) as batch:
+                    # Publish 2 more batches -> auto-prune unlinks oldest ("big") while batch is mapped!
+                    for idx in range(2):
+                        r = client.call_tool("collect_telemetry", {"rows": 100, "seed_offset": idx + 1})
+                        self.assertFalse(r["isError"])
+                    ws = json.loads(client.call_tool("inspect_workspace")["content"][0]["text"])
+                    self.assertEqual(ws["committed_files"], 2)
+                    self.assertFalse((root / "runs/big.bin").exists())
+                    # Open mmap batch still reads all 100,000 rows cleanly with zero SIGBUS.
+                    self.assertEqual(len(batch), 100_000)
+                    self.assertEqual(sum(batch.column("elapsed")), 24_950_000)
 
                 rc, stderr = client.close()
                 self.assertEqual(rc, 0)
