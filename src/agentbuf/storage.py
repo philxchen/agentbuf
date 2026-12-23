@@ -5,7 +5,6 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
-import secrets
 import stat
 from collections.abc import Iterator, Sequence
 from contextlib import ExitStack, contextmanager, suppress
@@ -121,7 +120,9 @@ def _stream_native_seq(
     return total
 
 
-def _write(fd: int, path: str, layout: Layout, rows: RowsInput) -> Reference:
+def _write(
+    fd: int, path: str, layout: Layout, rows: RowsInput, *, sync: bool = True
+) -> Reference:
     """Take ownership of fd, including when opening the buffered stream fails."""
     if type(rows) not in _COMMON_ROWS and isinstance(rows, _BAD_ITERABLES):
         raise TypeError("rows must be an ordered iterable of records")
@@ -167,7 +168,8 @@ def _write(fd: int, path: str, layout: Layout, rows: RowsInput) -> Reference:
                         break
         stream.flush()
         os.fchmod(fd, 0o400)
-        os.fsync(fd)
+        if sync:
+            os.fsync(fd)
     except BaseException:
         # A second I/O error flushing or closing must not mask a producer error.
         with suppress(OSError):
@@ -177,8 +179,17 @@ def _write(fd: int, path: str, layout: Layout, rows: RowsInput) -> Reference:
     return Reference(VERSION, path, layout.schema, count, digest.hexdigest())
 
 
-def publish(root: PathInput, path: str, schema: SchemaInput, rows: RowsInput) -> Reference:
+def publish(
+    root: PathInput,
+    path: str,
+    schema: SchemaInput,
+    rows: RowsInput,
+    *,
+    sync: bool = True,
+) -> Reference:
     """Stream rows to a new file. A successful hard link commits the batch."""
+    if type(sync) is not bool:
+        raise TypeError("sync must be a bool")
     resolved_root = _root_path(root)
     parts = path_components(path)
     layout = Layout.build(schema)
@@ -186,11 +197,11 @@ def publish(root: PathInput, path: str, schema: SchemaInput, rows: RowsInput) ->
     committed: Reference | None = None
     try:
         with _parent(resolved_root, parts) as parent:
-            tmp = f".agentbuf-{secrets.token_hex(16)}"
+            tmp = f".agentbuf-{os.urandom(16).hex()}"
             flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
             fd = os.open(tmp, flags, 0o600, dir_fd=parent)
             try:
-                ref = _write(fd, path, layout, rows)
+                ref = _write(fd, path, layout, rows, sync=sync)
                 os.link(tmp, target, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
             except BaseException:
                 with suppress(OSError):

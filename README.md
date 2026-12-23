@@ -93,7 +93,7 @@ with TemporaryDirectory() as root:
         assert sum(batch.column("ms")) == 59
 ```
 
-Choose a trusted `root` independently of the message and create parent directories first. `publish` streams into a temporary `0o600` file, switches it to `0o400`, calls `fsync`, and commits via `os.link`. If the target already exists, `publish` raises `FileExistsError` and leaves the existing file untouched. If unlinking the temporary name or closing the directory fails after `os.link` commits, `PublishCommittedError.ref` identifies the published file. Keep files immutable until all readers close their batches; retention cleanup belongs to the caller.
+Choose a trusted `root` independently of the message and create parent directories first. `publish` streams into a temporary `0o600` file, switches it to `0o400`, calls `fsync` when `sync=True` (default), and commits via `os.link`. For ephemeral same-host handoffs on high-latency cloud disks, pass `sync=False` (or place `root` on `tmpfs` such as `/dev/shm`) to skip the file `fsync` barrier while keeping `0o400`, exclusive hard-link commits, and full consumer verification. If the target already exists, `publish` raises `FileExistsError` and leaves the existing file untouched. If unlinking the temporary name or closing the directory fails after `os.link` commits, `PublishCommittedError.ref` identifies the published file. Keep files immutable until all readers close their batches; retention cleanup belongs to the caller.
 
 ### Two-process handoff
 
@@ -161,7 +161,7 @@ Trust boundary: SHA-256 detects tampering relative to a trusted reference, not s
 | --- | --- |
 | `pack_rows(schema, rows, *, max_bytes=8_388_608)` | Consumes `rows` in one pass and returns `(bytes, Reference)`. Stops at the first excess row. |
 | `read_buffer(payload, ref, *, expected_schema, max_bytes=8_388_608)` | Verifies exact `bytes` against a `Reference` (`path=None`) or raw JSON `str`/`bytes`. Plain `dict` raises `TypeError`. |
-| `publish(root, path, schema, rows)` | Streams rows to a `0o400` read-only file under `root` and commits via `os.link`. |
+| `publish(root, path, schema, rows, *, sync=True)` | Streams rows to a `0o400` read-only file under `root`, calls `fsync` when `sync=True`, and commits via `os.link`. |
 | `open_verified(root, ref, *, expected_schema, max_bytes=268_435_456)` | Traverses directories with `O_DIRECTORY \| O_NOFOLLOW`, opens with `O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK`, checks `S_ISREG`, and verifies before exposing rows. |
 | `dump_ref(ref)` / `parse_ref(raw, *, max_ref_bytes=131_072)` | Serializes or strictly parses UTF-8 JSON references, rejecting duplicate keys at any depth. |
 | `batch[i]` / `batch[start:stop]` | Returns a row tuple or a list of rows; supports negative indices and rejects `bool`. |
@@ -226,7 +226,7 @@ Optional verification tooling lives under [verification/](verification/README.md
 
 | Layer | Script | What it checks |
 | --- | --- | --- |
-| Z3 SMT proofs | [formal_proofs.py](verification/formal_proofs.py) | Arithmetic/offset bounds (`1..256` columns, `u64` safety, `1 MiB` chunk alignment), `PY_SSIZE_T_MAX` capacity, IEEE 754 `binary64` bitmasks, 9-step precedence, POSIX publish durability, 8 anti-vacuous negative mutations, and model-to-code conformance |
+| Z3 SMT proofs | [formal_proofs.py](verification/formal_proofs.py) | Arithmetic/offset bounds (`1..256` columns, `u64` safety, `1 MiB` chunk alignment), `PY_SSIZE_T_MAX` capacity, IEEE 754 `binary64` bitmasks, 9-step precedence, POSIX publish sync/durability, 9 anti-vacuous negative mutations, and model-to-code conformance |
 | Hypothesis differential tests | [test_properties.py](verification/test_properties.py) | Random schemas, mixed iterables, `NATIVE_THRESHOLD` boundaries, all 6 native symbols vs. pure Python, 31 closed `.code` errors, `Batch`/`mmap` close invalidation, and CPython refcount stability |
 | Sanitizers and C++23 fuzzing | [run_sanitizers.py](verification/run_sanitizers.py), [fuzz_native.cpp](verification/fuzz_native.cpp) | `_native.cpp` compiled with `-fsanitize=address,undefined` and kernel fuzzing over the shared [`_kernels.hpp`](native/src/agentbuf_native/_kernels.hpp) header |
 

@@ -254,6 +254,85 @@ sys.exit(1)
             self.assertEqual(publish(self.root, REF.path, SCHEMA, ROWS), REF)
         self.assertEqual(self.target.read_bytes(), DATA)
 
+    def test_sync_false_skips_fsync_but_keeps_mode_and_commit_contract(self):
+        link = os.link
+        linked_fds = []
+        opened = []
+        os_open = os.open
+
+        def track_open(path, flags, *args, **kwargs):
+            fd = os_open(path, flags, *args, **kwargs)
+            if flags & os.O_CREAT:
+                opened.append(fd)
+            return fd
+
+        def check_link(tmp, target, *, src_dir_fd, dst_dir_fd, follow_symlinks):
+            self.assertEqual(src_dir_fd, dst_dir_fd)
+            self.assertFalse(follow_symlinks)
+            self.assertEqual(len(opened), 1)
+            with self.assertRaises(OSError) as error:
+                os.fstat(opened[0])
+            self.assertEqual(error.exception.errno, errno.EBADF)
+            tmp_mode = stat.S_IMODE(os.stat(tmp, dir_fd=src_dir_fd, follow_symlinks=False).st_mode)
+            self.assertEqual(tmp_mode, 0o400)
+            linked_fds.append(opened[0])
+            link(tmp, target, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd, follow_symlinks=False)
+
+        with (
+            patch("os.open", track_open),
+            patch("os.fsync", side_effect=AssertionError("os.fsync must not run when sync=False")),
+            patch("os.link", check_link),
+        ):
+            ref = publish(self.root, REF.path, SCHEMA, ROWS, sync=False)
+        self.assertEqual(ref, REF)
+        self.assertEqual(len(linked_fds), 1)
+        self.assertEqual(self.target.read_bytes(), DATA)
+        self.assertEqual(stat.S_IMODE(self.target.stat().st_mode), 0o400)
+        with open_verified(self.root, dump_ref(ref), expected_schema=SCHEMA) as batch:
+            self.assertEqual(batch.to_list(), ROWS)
+
+        # Exclusive collision, pre-commit cleanup, and post-commit cleanup behave identically.
+        with (
+            patch("os.fsync", side_effect=AssertionError("unexpected fsync")),
+            self.assertRaises(FileExistsError),
+        ):
+            publish(self.root, REF.path, SCHEMA, ROWS, sync=False)
+        self.assertEqual(list(self.parent.iterdir()), [self.target])
+
+        with (
+            patch("os.fsync", side_effect=AssertionError("unexpected fsync")),
+            self.assertRaises(ValueDomainError),
+        ):
+            publish(self.root, "batches/bad.bin", SMALL, [(128, 0)], sync=False)
+        self.assertEqual(list(self.parent.iterdir()), [self.target])
+
+        failure = OSError(errno.EIO, "cleanup")
+        with (
+            patch("os.fsync", side_effect=AssertionError("unexpected fsync")),
+            patch("os.unlink", side_effect=failure),
+            self.assertRaises(PublishCommittedError) as err,
+        ):
+            publish(self.root, "batches/post.bin", SCHEMA, ROWS, sync=False)
+        self.assertTrue(err.exception.committed)
+        self.assertEqual(err.exception.code, "cleanup_failed")
+        self.assertIs(err.exception.__cause__, failure)
+        with open_verified(self.root, err.exception.ref, expected_schema=SCHEMA) as batch:
+            self.assertEqual(batch.to_list(), ROWS)
+
+    def test_sync_must_be_exact_bool_before_io(self):
+        consumed = False
+
+        def rows():
+            nonlocal consumed
+            consumed = True
+            yield from ROWS
+
+        for bad_sync in (0, 1, None, "false", "true", IntSubclass(1)):
+            with self.subTest(sync=bad_sync), self.assertRaises(TypeError):
+                publish(self.root / "missing", REF.path, SCHEMA, rows(), sync=bad_sync)
+        self.assertFalse(consumed)
+        self.assertEqual(list(self.parent.iterdir()), [])
+
     def test_read_pinned_after_stat(self):
         self.target.write_bytes(DATA)
         fstat = os.fstat

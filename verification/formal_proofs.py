@@ -570,12 +570,16 @@ PubOutcome, PUB_VALS = z3.EnumSort(
 PO = dict(zip(("PUB_OK", "PUB_PRE_COMMIT_ERR", "PUB_EXISTS_ERR", "PUB_CLEANUP_COMMITTED_ERR"), PUB_VALS))
 
 
-def check_publish_atomicity(*, unsafe_post_link_rollback: bool = False) -> z3.Solver:
-    """Model POSIX publish state transitions and prove pre-commit cleanup & post-link durability."""
+def check_publish_atomicity(
+    *, unsafe_post_link_rollback: bool = False, skip_fsync_when_sync_requested: bool = False
+) -> z3.Solver:
+    """Model POSIX publish state transitions and prove pre-commit cleanup, sync, & durability."""
     s = z3.Solver()
     target_existed_before = z3.Bool("target_existed_before")
+    sync_requested = z3.Bool("sync_requested")
     mkstemp_ok = z3.Bool("mkstemp_ok")
     write_ok = z3.Bool("write_ok")
+    fsync_ok = z3.Bool("fsync_ok")
     link_io_ok = z3.Bool("link_io_ok")
     pre_unlink_ok = z3.Bool("pre_unlink_ok")
     post_unlink_ok = z3.Bool("post_unlink_ok")
@@ -590,11 +594,17 @@ def check_publish_atomicity(*, unsafe_post_link_rollback: bool = False) -> z3.So
     # Step 1: open exclusive temp file inside pinned parent dir
     tmp_exists_1 = z3.If(mkstemp_ok, z3.BoolVal(True), tmp_exists)
 
-    # Step 2: stream rows, fchmod(0o400), fsync, close
+    # Step 2: stream rows, fchmod(0o400), fsync (when sync_requested), close
     write_reached = mkstemp_ok
-    wrote_ok = z3.And(write_reached, write_ok)
+    sync_step_ok = (
+        z3.BoolVal(True)
+        if skip_fsync_when_sync_requested
+        else z3.Implies(sync_requested, fsync_ok)
+    )
+    write_and_sync_ok = z3.And(write_ok, sync_step_ok)
+    wrote_ok = z3.And(write_reached, write_and_sync_ok)
 
-    # Pre-commit rollback on write failure (only unlinks tmp, never target)
+    # Pre-commit rollback on write/fsync failure (only unlinks tmp, never target)
     tmp_after_write_fail = z3.If(pre_unlink_ok, z3.BoolVal(False), tmp_exists_1)
 
     # Step 3: os.link(tmp, target)
@@ -618,7 +628,7 @@ def check_publish_atomicity(*, unsafe_post_link_rollback: bool = False) -> z3.So
             z3.Not(mkstemp_ok),
             PO["PUB_PRE_COMMIT_ERR"],
             z3.If(
-                z3.Not(write_ok),
+                z3.Not(write_and_sync_ok),
                 PO["PUB_PRE_COMMIT_ERR"],
                 z3.If(
                     target_existed_before,
@@ -641,7 +651,7 @@ def check_publish_atomicity(*, unsafe_post_link_rollback: bool = False) -> z3.So
             z3.Not(mkstemp_ok),
             PO["PUB_PRE_COMMIT_ERR"],
             z3.If(
-                z3.Not(write_ok),
+                z3.Not(write_and_sync_ok),
                 PO["PUB_PRE_COMMIT_ERR"],
                 z3.If(
                     target_existed_before,
@@ -664,7 +674,7 @@ def check_publish_atomicity(*, unsafe_post_link_rollback: bool = False) -> z3.So
         z3.BoolVal(False),
         z3.If(
             z3.Not(link_succeeded),
-            z3.If(z3.Not(write_ok), tmp_after_write_fail, tmp_after_link_fail),
+            z3.If(z3.Not(write_and_sync_ok), tmp_after_write_fail, tmp_after_link_fail),
             z3.If(post_unlink_ok, z3.BoolVal(False), z3.BoolVal(True)),
         ),
     )
@@ -679,8 +689,12 @@ def check_publish_atomicity(*, unsafe_post_link_rollback: bool = False) -> z3.So
         ),
     )
     exists_safe = z3.Implies(
-        z3.And(mkstemp_ok, write_ok, target_existed_before),
+        z3.And(mkstemp_ok, write_and_sync_ok, target_existed_before),
         z3.And(outcome == PO["PUB_EXISTS_ERR"], target_final, target_orig_after_link),
+    )
+    sync_enforced = z3.Implies(
+        z3.And(committed_after_link, sync_requested),
+        fsync_ok,
     )
     post_commit_safe = z3.Implies(
         committed_after_link,
@@ -694,7 +708,7 @@ def check_publish_atomicity(*, unsafe_post_link_rollback: bool = False) -> z3.So
         ),
     )
 
-    s.add(z3.Not(z3.And(pre_commit_safe, exists_safe, post_commit_safe)))
+    s.add(z3.Not(z3.And(pre_commit_safe, exists_safe, sync_enforced, post_commit_safe)))
     return s
 
 
@@ -867,6 +881,24 @@ def verify_model_to_code_conformance(*, require_native: bool = False) -> ProofRe
                             assert b.to_list() == [small_row]
                     else:
                         raise AssertionError("expected PublishCommittedError")
+
+                with patch("os.fsync", side_effect=AssertionError("unexpected fsync")):
+                    r2 = publish(root, "nosync.bin", small_schema, [small_row], sync=False)
+                assert r2.sha256 == r1.sha256
+                with open_verified(root, r2, expected_schema=small_schema) as b:
+                    assert b.to_list() == [small_row]
+                try:
+                    publish(root, "nosync.bin", small_schema, [small_row], sync=False)
+                except FileExistsError:
+                    pass
+                else:
+                    raise AssertionError("expected FileExistsError with sync=False")
+                try:
+                    publish(root, "bad_sync.bin", small_schema, [small_row], sync=0)  # type: ignore[arg-type]
+                except TypeError:
+                    pass
+                else:
+                    raise AssertionError("expected TypeError for non-bool sync")
     finally:
         codec._native_state = saved_state
 
@@ -953,6 +985,10 @@ def run_all(*, require_native: bool = False) -> int:
         _expect_sat_mutation(
             "MUT8 unsafe post-link rollback",
             check_publish_atomicity(unsafe_post_link_rollback=True),
+        ),
+        _expect_sat_mutation(
+            "MUT9 skipped fsync when sync=True requested",
+            check_publish_atomicity(skip_fsync_when_sync_requested=True),
         ),
     ]
 

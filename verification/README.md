@@ -1,6 +1,6 @@
 # AgentBuf Verification and Assurance Suite
 
-[![Z3 SMT](https://img.shields.io/badge/Z3%20SMT-11%20theorems%20%2B%208%20mutations-059669)](formal_proofs.py)
+[![Z3 SMT](https://img.shields.io/badge/Z3%20SMT-11%20theorems%20%2B%209%20mutations-059669)](formal_proofs.py)
 [![Hypothesis](https://img.shields.io/badge/Hypothesis-differential%20%2B%2031%20codes-00B8E6)](test_properties.py)
 [![ASan + UBSan](https://img.shields.io/badge/C%2B%2B23-ASan%20%2B%20UBSan%20%2B%20fuzzer-FF7A1A)](run_sanitizers.py)
 
@@ -12,7 +12,7 @@ This directory isolates AgentBuf's verification tooling (`z3-solver`, `hypothesi
 
 ### 1. Scoped mathematical model proofs (`verification/formal_proofs.py`)
 
-Proves arithmetic and state-machine invariants with Z3 SMT (`UNSAT` of negated safety properties over exact arithmetic, 64-bit bit-vectors, IEEE 754 `FPSort(11, 53)`, and symbolic transition relations). Eight negative mutation checks intentionally break protocol constants, IEEE masks, chunk alignment, growth guards, verification precedence, and post-link durability, requiring Z3 to produce `SAT` counterexamples. Model-to-code checks extract concrete Z3 witnesses and run them against pure-Python `agentbuf` and `agentbuf-native`.
+Proves arithmetic and state-machine invariants with Z3 SMT (`UNSAT` of negated safety properties over exact arithmetic, 64-bit bit-vectors, IEEE 754 `FPSort(11, 53)`, and symbolic transition relations). Nine negative mutation checks intentionally break protocol constants, IEEE masks, chunk alignment, growth guards, verification precedence, `sync=True` fsync enforcement, and post-link durability, requiring Z3 to produce `SAT` counterexamples. Model-to-code checks extract concrete Z3 witnesses and run them against pure-Python `agentbuf` and `agentbuf-native`.
 
 ### 2. Property-based and differential testing (`verification/test_properties.py`)
 
@@ -39,7 +39,7 @@ Fixed conformance vectors, POSIX symlink/FIFO/socket/hard-link races, 8 MiB / 25
 | 9-step fail-closed precedence (`header > digest > nonfinite_double`) | `T3.1`, `MUT7`, `M2C` | `test_adversarial_*` | `run_sanitizers.py` (`test_differential`) | `tests/test_reference.py`, `tests/test_handoff.py` |
 | Closed 31-code `AgentBufError` registry and JSON strictness | `T3.1`, `M2C` | `test_adversarial_parse_ref_*`, `test_adversarial_buffer_*` | `run_sanitizers.py` | `tests/test_reference.py` (`test_error_contract`) |
 | Pure Python vs. C++23 parity across all 6 `_NATIVE_EXPORTS` | `M2C` | `test_differential_*`, `test_all_six_native_exports_exercised` | `run_sanitizers.py` | `tests/test_dispatch.py`, `tests/test_differential.py`, `native/tests/` |
-| POSIX path confinement, pre-commit rollback, `FileExistsError`, `PublishCommittedError` | `T3.2`, `MUT8`, `M2C` | `test_adversarial_buffer_and_path_*` | — (pure Python POSIX layer) | `tests/test_storage.py` |
+| POSIX path confinement, `sync=True`/`False` commit rules, pre-commit rollback, `FileExistsError`, `PublishCommittedError` | `T3.2`, `MUT8`, `MUT9`, `M2C` | `test_adversarial_buffer_and_path_*`, `test_batch_lifecycle_*` | — (pure Python POSIX layer) | `tests/test_storage.py` |
 | `Batch` close invalidation, `mmap` release, and refcount stability | — | `test_batch_lifecycle_*`, `test_native_refcount_stability` | `run_sanitizers.py` | `tests/test_batch.py`, `native/tests/test_agentbuf_native.py` |
 | Zero runtime dependencies and zero `verification/` wheel leakage | — | — | — | `scripts/check_release.py`, wheel audit in CI |
 

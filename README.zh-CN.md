@@ -93,7 +93,7 @@ with TemporaryDirectory() as root:
         assert sum(batch.column("ms")) == 59
 ```
 
-调用方应独立指定可信 `root` 并提前建好父目录。`publish` 先写入 `0o600` 排他临时文件，切换为 `0o400` 并调用 `fsync`，再通过 `os.link` 原子提交。目标已存在时抛出 `FileExistsError`，不会覆盖已有数据。如果提交后删除临时文件或关闭目录描述符失败，可从 `PublishCommittedError.ref` 获取已提交文件引用。所有读取方关闭 `Batch` 前请保持文件不变，清理周期由调用方管理。
+调用方应独立指定可信 `root` 并提前建好父目录。`publish` 先写入 `0o600` 排他临时文件，切换为 `0o400`，在默认 `sync=True` 下调用 `fsync`，再通过 `os.link` 原子提交。在云盘上做同机临时交接时，可显式传入 `sync=False`（或把 `root` 放在 `/dev/shm` 等 `tmpfs` 上）以跳过文件 `fsync` 落盘屏障，同时保留 `0o400`、排他硬链接提交与消费端全量校验。目标已存在时抛出 `FileExistsError`，不会覆盖已有数据。如果提交后删除临时文件或关闭目录描述符失败，可从 `PublishCommittedError.ref` 获取已提交文件引用。所有读取方关闭 `Batch` 前请保持文件不变，清理周期由调用方管理。
 
 ### 双进程交接
 
@@ -161,7 +161,7 @@ JSON 引用固定只有 5 个键：`version`（`1`）、`path`（内存批次为
 | --- | --- |
 | `pack_rows(schema, rows, *, max_bytes=8_388_608)` | 单遍读取 `rows` 并返回 `(bytes, Reference)`，遇第一条超限记录即停止。 |
 | `read_buffer(payload, ref, *, expected_schema, max_bytes=8_388_608)` | 核对内置 `bytes` 与内存 `Reference`（`path=None`）或原始 JSON `str`/`bytes`；传普通 `dict` 抛出 `TypeError`。 |
-| `publish(root, path, schema, rows)` | 在 `root` 下流式写出 `0o400` 只读文件并以 `os.link` 提交。 |
+| `publish(root, path, schema, rows, *, sync=True)` | 在 `root` 下流式写出 `0o400` 只读文件，默认 `sync=True` 时执行 `fsync`，并以 `os.link` 提交。 |
 | `open_verified(root, ref, *, expected_schema, max_bytes=268_435_456)` | 以 `O_DIRECTORY \| O_NOFOLLOW` 遍历目录、`O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK` 打开并校验 `S_ISREG`，全部通过才返回 `Batch`。 |
 | `dump_ref(ref)` / `parse_ref(raw, *, max_ref_bytes=131_072)` | 在不可变引用与紧凑 UTF-8 JSON 间转换，解析时拒绝任意深度的重复键。 |
 | `batch[i]` / `batch[start:stop]` | 返回单行元组或多行列表，支持负下标，拒绝 `bool`。 |
@@ -226,7 +226,7 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 
 | 验证层 | 脚本 | 覆盖范围 |
 | --- | --- | --- |
-| Z3 SMT 模型证明 | [formal_proofs.py](verification/formal_proofs.py) | 列偏移与步长边界（`1..256` 列、`u64` 不回绕、`1 MiB` 分块对齐）、`PY_SSIZE_T_MAX` 容量边界、IEEE 754 `binary64` 位掩码、9 步优先级、POSIX 提交持久性、8 组反空洞负向变异与模型到代码核验 |
+| Z3 SMT 模型证明 | [formal_proofs.py](verification/formal_proofs.py) | 列偏移与步长边界（`1..256` 列、`u64` 不回绕、`1 MiB` 分块对齐）、`PY_SSIZE_T_MAX` 容量边界、IEEE 754 `binary64` 位掩码、9 步优先级、POSIX `sync`/提交持久性、9 组反空洞负向变异与模型到代码核验 |
 | Hypothesis 性质差分 | [test_properties.py](verification/test_properties.py) | 随机 Schema、混合迭代器、`NATIVE_THRESHOLD` 边界、6 个原生导出符号与纯 Python 逐字节等价性、31 个封闭 `.code` 错误码、`Batch`/`mmap` 关闭失效与 CPython 引用计数稳定 |
 | 消毒器与 C++23 Fuzz | [run_sanitizers.py](verification/run_sanitizers.py)、[fuzz_native.cpp](verification/fuzz_native.cpp) | 使用 `-fsanitize=address,undefined` 编译测试 `_native.cpp`，并对共享生产头文件 [`_kernels.hpp`](native/src/agentbuf_native/_kernels.hpp) 执行模糊测试 |
 
