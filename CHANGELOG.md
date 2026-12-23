@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Replaced `secrets.token_hex(16)` with `os.urandom(16).hex()` in `src/agentbuf/storage.py` to drop eager `secrets`/`random`/`hmac`/`base64` imports and cut pure `import agentbuf` cold startup overhead (~29% on Apple M4 Pro) without changing protocol behavior or entropy.
+- Enhanced `examples/mcp_server.py` ergonomics and diagnostics without altering core wire formats or `AgentBufError.code` values: `filter_telemetry` and `summarize_telemetry` now accept `reference` as a raw 5-key JSON string, a structured 5-key JSON object (avoiding string-quote escaping), or a resident batch handle (`runs/<batch_id>.bin` / `<batch_id>`) backed by a bounded 4,096-entry LRU while preserving full `open_verified()` verification; error responses append a `detail:` second text block (leaving `content[0]["text"]` unchanged); and `prune_workspace` reports bounded `remaining_paths` (up to 16 entries).
 
 ## [0.1.0] - 2026-12-21
 

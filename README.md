@@ -130,7 +130,7 @@ The pipes carry 192 bytes and 222 bytes; `$root` holds `batches/demo.bin` (80 B)
 }
 ```
 
-Pass `--root /path/to/workspace` to persist files across sessions (omitting `--root` uses a per-session `TemporaryDirectory` cleaned up on exit), `--max-workspace-files` / `--max-workspace-bytes` for automatic `SIGBUS`-safe unlink retention, and omit `--no-sync` when per-file `fsync` durability is required. For a standalone one-shot simulation, [mcp_tools.py](examples/mcp_tools.py) demonstrates a single collect-and-summarize round-trip (including `--tamper-unit` for `ms` $\rightarrow$ `us` interception):
+Pass `--root /path/to/workspace` to persist files across sessions (omitting `--root` uses a per-session `TemporaryDirectory` cleaned up on exit), `--max-workspace-files` / `--max-workspace-bytes` for automatic `SIGBUS`-safe unlink retention, and omit `--no-sync` when per-file `fsync` durability is required. Within a resident server session, `filter_telemetry` and `summarize_telemetry` accept `reference` as a raw compact 5-key JSON string, a structured 5-key JSON object (avoiding string escaping), or a server-issued handle (`runs/<batch_id>.bin` / `<batch_id>`, avoiding `sha256` transcription while still running full `open_verified()` checks), and errors include a `detail:` diagnostic block alongside the canonical error code. For a standalone one-shot simulation, [mcp_tools.py](examples/mcp_tools.py) demonstrates a single collect-and-summarize round-trip (including `--tamper-unit` for `ms` $\rightarrow$ `us` interception):
 
 ```sh
 PYTHONPATH=src uv --no-cache run --no-project python -B examples/mcp_tools.py --rows 1000000

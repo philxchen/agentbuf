@@ -130,7 +130,7 @@ PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --r
 }
 ```
 
-传入 `--root /path/to/workspace` 可跨会话保留文件（省略时默认使用随进程退出自动清理的 `TemporaryDirectory`），传入 `--max-workspace-files` / `--max-workspace-bytes` 可自动执行防 `SIGBUS` 的只 `unlink` 淘汰，需要每文件 `fsync` 落盘时去掉 `--no-sync`。如需单次独立演示，[mcp_tools.py](examples/mcp_tools.py) 演示了一次采集与汇总交接（支持 `--tamper-unit` 模拟 `ms` $\rightarrow$ `us` 单位漂移的 Fail-Closed 拦截）：
+传入 `--root /path/to/workspace` 可跨会话保留文件（省略时默认使用随进程退出自动清理的 `TemporaryDirectory`），传入 `--max-workspace-files` / `--max-workspace-bytes` 可自动执行防 `SIGBUS` 的只 `unlink` 淘汰，需要每文件 `fsync` 落盘时去掉 `--no-sync`。同一常驻会话内，`filter_telemetry` 与 `summarize_telemetry` 的 `reference` 支持原始 5 键紧凑 JSON 字符串、结构化 5 键 JSON 对象（免引号转义）或当前服务端签发的批句柄（`runs/<batch_id>.bin` / `<batch_id>`，免转录 64 位 `sha256` 且仍走完整 `open_verified()` 校验），并在报错时附带 `detail:` 诊断块；`prune_workspace` 同步返回有界 `remaining_paths`。如需单次独立演示，[mcp_tools.py](examples/mcp_tools.py) 演示了一次采集与汇总交接（支持 `--tamper-unit` 模拟 `ms` $\rightarrow$ `us` 单位漂移的 Fail-Closed 拦截）：
 
 ```sh
 PYTHONPATH=src uv --no-cache run --no-project python -B examples/mcp_tools.py --rows 1000000

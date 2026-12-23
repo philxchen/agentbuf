@@ -325,6 +325,170 @@ class MCPServerTests(unittest.TestCase):
             ):
                 self.assertEqual(b1.to_list(), b2.to_list())
 
+    def test_structured_object_and_resident_handle_references(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            with _MCPStdioClient("--root", str(root), "--no-sync", "--no-preload") as client:
+                # Verify schema advertises string|object reference.
+                tools = {t["name"]: t for t in client.request("tools/list")["result"]["tools"]}
+                self.assertEqual(
+                    tools["filter_telemetry"]["inputSchema"]["properties"]["reference"]["type"],
+                    ["string", "object"],
+                )
+                self.assertEqual(
+                    tools["summarize_telemetry"]["inputSchema"]["properties"]["reference"]["type"],
+                    ["string", "object"],
+                )
+
+                # 1. Structured 5-key JSON object works end-to-end without quote-escaping.
+                c_auto = client.call_tool("collect_telemetry", {"rows": 100})
+                self.assertFalse(c_auto["isError"])
+                ref_obj = json.loads(c_auto["content"][0]["text"])
+                f_obj = client.call_tool(
+                    "filter_telemetry",
+                    {
+                        "reference": ref_obj,
+                        "min_elapsed_ms": 50,
+                        "only_ok": True,
+                        "batch_id": "step2",
+                    },
+                )
+                self.assertFalse(f_obj["isError"])
+                f_ref = parse_ref(f_obj["content"][0]["text"])
+                s_obj = client.call_tool(
+                    "summarize_telemetry",
+                    {"reference": json.loads(f_obj["content"][0]["text"])},
+                )
+                self.assertFalse(s_obj["isError"])
+                self.assertEqual(json.loads(s_obj["content"][0]["text"])["rows"], f_ref.rows)
+
+                # 2. Short resident handles (path & stem) work without copying 64-char sha256.
+                s_by_path = client.call_tool(
+                    "summarize_telemetry", {"reference": ref_obj["path"]}
+                )
+                self.assertFalse(s_by_path["isError"])
+                self.assertEqual(json.loads(s_by_path["content"][0]["text"])["rows"], 100)
+
+                auto_stem = Path(ref_obj["path"]).stem
+                f_by_stem = client.call_tool(
+                    "filter_telemetry",
+                    {"reference": auto_stem, "min_elapsed_ms": 80, "batch_id": "step3"},
+                )
+                self.assertFalse(f_by_stem["isError"])
+                s_by_stem = client.call_tool("summarize_telemetry", {"reference": "step3"})
+                self.assertFalse(s_by_stem["isError"])
+                self.assertEqual(json.loads(s_by_stem["content"][0]["text"])["min_elapsed_ms"], 80)
+
+                # 3. Handle resolution still enforces unit/schema checks & disk digest checks.
+                tampered_unit = client.call_tool(
+                    "collect_telemetry", {"rows": 20, "tamper_unit": True, "batch_id": "bad_u"}
+                )
+                self.assertFalse(tampered_unit["isError"])
+                rej_u = client.call_tool("summarize_telemetry", {"reference": "bad_u"})
+                self.assertTrue(rej_u["isError"])
+                self.assertEqual(rej_u["content"][0]["text"], "verification_failed:schema_mismatch")
+                self.assertIn("unit expected 'ms', got 'us'", rej_u["content"][1]["text"])
+
+                c_disk = client.call_tool(
+                    "collect_telemetry", {"rows": 25, "batch_id": "disk_tamper"}
+                )
+                self.assertFalse(c_disk["isError"])
+                target = root / "runs/disk_tamper.bin"
+                raw = bytearray(target.read_bytes())
+                raw[40] ^= 0x01
+                target.chmod(0o600)
+                target.write_bytes(bytes(raw))
+                target.chmod(0o400)
+                rej_d = client.call_tool("summarize_telemetry", {"reference": "disk_tamper"})
+                self.assertTrue(rej_d["isError"])
+                self.assertEqual(rej_d["content"][0]["text"], "verification_failed:digest_mismatch")
+                self.assertIn("runs/disk_tamper.bin", rej_d["content"][1]["text"])
+
+                # 4. Foreign/unissued paths on disk are never trusted as handles.
+                foreign = root / "runs/foreign.bin"
+                foreign.write_bytes(target.read_bytes())
+                rej_foreign = client.call_tool(
+                    "summarize_telemetry", {"reference": "runs/foreign.bin"}
+                )
+                self.assertTrue(rej_foreign["isError"])
+                self.assertEqual(
+                    rej_foreign["content"][0]["text"], "verification_failed:invalid_json"
+                )
+                self.assertIn("active handle", rej_foreign["content"][1]["text"])
+
+                # 5. Pruned handle returns io_failed:FileNotFoundError with path detail.
+                pruned = client.call_tool("prune_workspace", {"max_files": 1})
+                self.assertFalse(pruned["isError"])
+                pruned_data = json.loads(pruned["content"][0]["text"])
+                self.assertEqual(pruned_data["remaining_files"], 1)
+                self.assertEqual(len(pruned_data["remaining_paths"]), 1)
+                self.assertNotIn("remaining_paths_truncated", pruned_data)
+
+                gone = client.call_tool("summarize_telemetry", {"reference": "step2"})
+                self.assertTrue(gone["isError"])
+                self.assertEqual(gone["content"][0]["text"], "io_failed:FileNotFoundError")
+                self.assertIn("runs/step2.bin", gone["content"][1]["text"])
+
+    def test_error_diagnostics_and_bounded_prune_paths(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            with _MCPStdioClient("--root", str(root), "--no-sync", "--no-preload") as client:
+                c = client.call_tool("collect_telemetry", {"rows": 30, "batch_id": "diag"})
+                self.assertFalse(c["isError"])
+                ref_text = c["content"][0]["text"]
+                ref_obj = json.loads(ref_text)
+
+                # 1. 63-char sha256 -> invalid_sha256 + clear length diagnostic (both str & dict).
+                short_obj = dict(ref_obj, sha256=ref_obj["sha256"][:-1])
+                for bad_ref in (json.dumps(short_obj, separators=(",", ":")), short_obj):
+                    err = client.call_tool("summarize_telemetry", {"reference": bad_ref})
+                    self.assertTrue(err["isError"])
+                    self.assertEqual(err["content"][0]["text"], "verification_failed:invalid_sha256")
+                    self.assertIn("got 63 chars", err["content"][1]["text"])
+
+                # 2. Missing/extra keys in object reference -> invalid_reference + key diff.
+                bad_keys = {"version": 1, "extra": True}
+                err_keys = client.call_tool("summarize_telemetry", {"reference": bad_keys})
+                self.assertTrue(err_keys["isError"])
+                self.assertEqual(
+                    err_keys["content"][0]["text"], "verification_failed:invalid_reference"
+                )
+                self.assertIn("missing=", err_keys["content"][1]["text"])
+                self.assertIn("extra=['extra']", err_keys["content"][1]["text"])
+
+                # 3. BOM prefix, duplicate batch_id, and path traversal diagnostics.
+                err_bom = client.call_tool(
+                    "summarize_telemetry", {"reference": "\ufeff" + ref_text}
+                )
+                self.assertTrue(err_bom["isError"])
+                self.assertEqual(err_bom["content"][0]["text"], "verification_failed:invalid_json")
+                self.assertIn("BOM", err_bom["content"][1]["text"])
+
+                err_dup = client.call_tool("collect_telemetry", {"rows": 30, "batch_id": "diag"})
+                self.assertTrue(err_dup["isError"])
+                self.assertEqual(err_dup["content"][0]["text"], "publish_failed:FileExistsError")
+                self.assertIn("runs/diag.bin", err_dup["content"][1]["text"])
+
+                err_trav = client.call_tool(
+                    "collect_telemetry", {"rows": 10, "batch_id": "../escape"}
+                )
+                self.assertTrue(err_trav["isError"])
+                self.assertEqual(
+                    err_trav["content"][0]["text"], "verification_failed:invalid_path_component"
+                )
+                self.assertIn("../escape", err_trav["content"][1]["text"])
+
+                # 4. Prune remaining_paths stays bounded at 16 entries when > 16 files exist.
+                for idx in range(18):
+                    r = client.call_tool("collect_telemetry", {"rows": 5, "seed_offset": idx + 1})
+                    self.assertFalse(r["isError"])
+                pruned = json.loads(
+                    client.call_tool("prune_workspace", {"max_files": 17})["content"][0]["text"]
+                )
+                self.assertEqual(pruned["remaining_files"], 17)
+                self.assertEqual(len(pruned["remaining_paths"]), 16)
+                self.assertTrue(pruned["remaining_paths_truncated"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
