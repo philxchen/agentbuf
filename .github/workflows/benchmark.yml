@@ -13,6 +13,7 @@ on:
           - ablation
           - cross-format
           - durability
+          - mcp
   push:
     branches: [main]
     paths:
@@ -24,6 +25,8 @@ on:
       - benchmarks/handoff.py
       - benchmarks/handoff_worker.py
       - benchmarks/durability.py
+      - benchmarks/mcp_handoff.py
+      - examples/mcp_server.py
       - src/agentbuf/**
       - native/src/**
       - native/backend.py
@@ -379,5 +382,84 @@ jobs:
         with:
           name: linux-durability-benchmark
           path: benchmarks/results/linux-durability/
+          if-no-files-found: error
+          retention-days: 14
+
+  mcp:
+    name: Resident stdio MCP vs cold subprocess (pure + native)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'mcp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "latest"
+          enable-cache: false
+      - name: Build pure and native wheels and capture machine info
+        shell: bash
+        run: |
+          set -euo pipefail
+          cpu=$(awk -F ': ' '/^model name/ { print $2; exit }' /proc/cpuinfo || true)
+          if [ -z "$cpu" ] && command -v lscpu >/dev/null 2>&1; then
+            cpu=$(lscpu | awk -F: '/Model name/ { gsub(/^[ \t]+/, "", $2); print $2; exit }' || true)
+          fi
+          if [ -z "$cpu" ]; then
+            cpu=$(uname -m)
+          fi
+          echo "BENCH_CPU=$cpu" >> "$GITHUB_ENV"
+
+          py_exe=$(uv run --no-project --python 3.14.3 python -B -c "import sys; print(sys.executable)")
+          uv build --wheel --out-dir "$RUNNER_TEMP/wheels" .
+          uv build --python "$py_exe" --no-build-isolation --wheel --out-dir "$RUNNER_TEMP/wheels" native
+
+          uv venv --no-project --python "$py_exe" "$RUNNER_TEMP/mcp-pure"
+          uv pip install --python "$RUNNER_TEMP/mcp-pure/bin/python" --no-index --no-deps "$RUNNER_TEMP/wheels"/agentbuf-0.*.whl
+
+          uv venv --no-project --python "$py_exe" "$RUNNER_TEMP/mcp-native"
+          uv pip install --python "$RUNNER_TEMP/mcp-native/bin/python" --no-index --no-deps "$RUNNER_TEMP/wheels"/*.whl
+
+          mkdir -p benchmarks/results/linux-mcp-handoff
+          {
+            echo "cpu=$cpu"
+            uname -a
+            "$py_exe" --version
+            df -T /tmp /dev/shm || true
+            sha256sum "$RUNNER_TEMP/wheels"/*.whl
+          } > benchmarks/results/linux-mcp-handoff/environment.txt
+          cat benchmarks/results/linux-mcp-handoff/environment.txt
+      - name: Run resident vs cold stdio MCP benchmarks (pure-nosync, native-sync, native-nosync)
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_pinned() {
+            if command -v taskset >/dev/null 2>&1; then
+              taskset -c 0 "$@"
+            else
+              "$@"
+            fi
+          }
+          run_pinned "$RUNNER_TEMP/mcp-pure/bin/python" -B benchmarks/mcp_handoff.py \
+            --no-sync --no-preload --rounds 5 --warmup-rounds 1 --cpu "$BENCH_CPU" \
+            --out benchmarks/results/linux-mcp-handoff/pure-nosync
+          run_pinned "$RUNNER_TEMP/mcp-native/bin/python" -B benchmarks/mcp_handoff.py \
+            --rounds 5 --warmup-rounds 1 --cpu "$BENCH_CPU" \
+            --out benchmarks/results/linux-mcp-handoff/native-sync
+          run_pinned "$RUNNER_TEMP/mcp-native/bin/python" -B benchmarks/mcp_handoff.py \
+            --no-sync --rounds 5 --warmup-rounds 1 --cpu "$BENCH_CPU" \
+            --out benchmarks/results/linux-mcp-handoff/native-nosync
+          for d in pure-nosync native-sync native-nosync; do
+            cat "benchmarks/results/linux-mcp-handoff/$d/summary.md" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+          done
+          cd benchmarks/results/linux-mcp-handoff
+          (find . -maxdepth 3 -type f ! -name SHA256SUMS -exec sha256sum {} + | LC_ALL=C sort -k2) > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-mcp-handoff-benchmark
+          path: benchmarks/results/linux-mcp-handoff/
           if-no-files-found: error
           retention-days: 14

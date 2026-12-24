@@ -735,18 +735,24 @@ def _llm_request(
     t0 = time.perf_counter_ns()
     if provider == "openai":
         url = (base_url or "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
-        body = {
+        body: dict = {
             "model": model,
-            "temperature": 0,
             "messages": [{"role": "user", "content": prompt}],
         }
+        # Reasoning / GPT-5 series reject temperature=0 on OpenAI Chat Completions.
+        if not model.startswith(("o1", "o3", "o4", "gpt-5")):
+            body["temperature"] = 0
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",
         }
         req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:500]
+            raise RuntimeError(f"OpenAI HTTP {exc.code} for model={model}: {detail}") from None
         latency_ms = (time.perf_counter_ns() - t0) / 1e6
         text = data["choices"][0]["message"]["content"]
         usage = data.get("usage", {})
@@ -1135,11 +1141,57 @@ def run_llm_ablation(args) -> dict:
                 }
             )
     return {
+        "meta": {
+            "timestamp_utc": datetime.now(UTC).isoformat(),
+            "platform": platform.platform(),
+            "python": platform.python_implementation() + " " + platform.python_version(),
+            "native_available": _native_available(),
+            "revision": subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+            ).strip(),
+        },
         "provider": args.provider,
         "model": args.model,
         "summary": _summarize_llm_trials(trials),
         "trials": trials,
     }
+
+
+def render_llm_markdown(report: dict) -> str:
+    """Render a concise Markdown summary for live --mode llm results."""
+    summary = report["summary"]
+    arms = summary["arms"]
+    red = summary["token_reduction"]
+    lines = [
+        f"# Live LLM Pipeline Ablation (`{report['provider']}` / `{report['model']}`)",
+        "",
+        "| Arm | Accuracy | Hallucination | Unit Error (Trap) | Trap Interception | Prompt Tokens | Total Tokens | Mean E2E ms |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for arm_name in ("inline_csv", "inline_json_objects", "agentbuf_ref"):
+        a = arms.get(arm_name)
+        if not a:
+            continue
+        pt = f"{a['prompt_tokens_total']:,}" if a["prompt_tokens_total"] is not None else "n/a"
+        tt = f"{a['total_tokens_total']:,}" if a["total_tokens_total"] is not None else "n/a"
+        lines.append(
+            f"| `{arm_name}` | {a['accurate_count']}/{a['trials']} ({a['accuracy_rate_pct']}%) | "
+            f"{a['hallucination_count']}/{a['trials']} ({a['hallucination_rate_pct']}%) | "
+            f"{a['unit_error_count']}/{a['trap_trials']} ({a['unit_error_rate_pct']}%) | "
+            f"{a['intercepted_count']}/{a['trap_trials']} ({a['interception_rate_pct']}%) | "
+            f"{pt} | {tt} | {a['mean_e2e_ms']:.1f} |"
+        )
+    lines.extend(
+        [
+            "",
+            f"- **Prompt token reduction vs. CSV / JSON objects**: "
+            f"`{red['prompt_tokens_vs_csv_pct']}%` / `{red['prompt_tokens_vs_json_pct']}%`",
+            f"- **Total token reduction vs. CSV / JSON objects**: "
+            f"`{red['total_tokens_vs_csv_pct']}%` / `{red['total_tokens_vs_json_pct']}%`",
+            "",
+        ]
+    )
+    return "\n".join(lines)
 
 
 def main() -> int:
@@ -1210,7 +1262,10 @@ def main() -> int:
         print(f"Saved offline agent ablation to {out / 'offline_summary.json'}")
     else:
         report = run_llm_ablation(args)
+        md = render_llm_markdown(report)
         (out / "llm_results.json").write_text(json.dumps(report, indent=2) + "\n")
+        (out / "llm_summary.md").write_text(md, encoding="utf-8")
+        print(md)
         print(f"Saved live LLM ablation to {out / 'llm_results.json'}")
     return 0
 

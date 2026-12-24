@@ -78,6 +78,43 @@ class AblationDriverTests(unittest.TestCase):
         self.assertEqual(arms["agentbuf_ref"]["interception_rate_pct"], 100.0)
         self.assertGreater(report["summary"]["token_reduction"]["prompt_tokens_vs_csv_pct"], 90.0)
         self.assertGreater(report["summary"]["token_reduction"]["prompt_tokens_vs_json_pct"], 95.0)
+        md = agent_ablation.render_llm_markdown(report)
+        self.assertIn("`agentbuf_ref`", md)
+        self.assertIn("100.0%", md)
+
+    def test_openai_reasoning_models_omit_temperature(self):
+        import io
+        import json
+
+        captured = []
+
+        class _FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return None
+
+            def read(self):
+                return json.dumps(
+                    {
+                        "choices": [{"message": {"content": '{"elapsed_ms": 1}'}}],
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                    }
+                ).encode()
+
+        def fake_urlopen(req, timeout=120):
+            captured.append(json.loads(req.data.decode("utf-8")))
+            return _FakeResp()
+
+        with patch.object(agent_ablation.urllib.request, "urlopen", side_effect=fake_urlopen):
+            agent_ablation._llm_request("openai", "gpt-4o-mini", "hi", api_key="k", base_url="")
+            agent_ablation._llm_request("openai", "gpt-5-mini", "hi", api_key="k", base_url="")
+            agent_ablation._llm_request("openai", "o4-mini", "hi", api_key="k", base_url="")
+
+        self.assertEqual(captured[0].get("temperature"), 0)
+        self.assertNotIn("temperature", captured[1])
+        self.assertNotIn("temperature", captured[2])
 
     def test_micro_ablation_stage_worker(self):
         sys.path.insert(0, str(SRC))
