@@ -1,0 +1,8 @@
+cpu=Intel(R) Xeon(R) 6975P-C
+Linux ip-10-0-138-64 7.0.0-1021-aws #22-Ubuntu SMP PREEMPT Wed Dec  2 13:39:49 UTC 2026 x86_64 GNU/Linux
+Python 3.14.3
+Filesystem           Type  1K-blocks     Used Available Use% Mounted on
+/dev/mapper/cow-root ext4  151361008 57956376  93388248  39% /
+tmpfs                tmpfs   8038752        0   8038752   0% /dev/shm
+b10481687404afe7eb0d8c9c565167c80a1d59086e960461c8a624c2f8708613  $RUNNER_TEMP/wheels/agentbuf-0.1.0-py3-none-any.whl
+b4e118582ba9b75702949e02070273cd365c2078f6c535df224e1035f7390ba4  $RUNNER_TEMP/wheels/agentbuf_native-0.1.0-cp314-cp314-linux_x86_64.whl

@@ -12,6 +12,7 @@ on:
           - wheel-residency
           - ablation
           - cross-format
+          - durability
   push:
     branches: [main]
     paths:
@@ -22,6 +23,7 @@ on:
       - benchmarks/binary.py
       - benchmarks/handoff.py
       - benchmarks/handoff_worker.py
+      - benchmarks/durability.py
       - src/agentbuf/**
       - native/src/**
       - native/backend.py
@@ -305,5 +307,77 @@ jobs:
         with:
           name: linux-cross-format-benchmark
           path: benchmarks/results/linux-cross-format/
+          if-no-files-found: error
+          retention-days: 14
+
+  durability:
+    name: Publish durability (disk sync vs nosync vs tmpfs)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'durability' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "latest"
+          enable-cache: false
+      - name: Build pure and native wheels and capture machine info
+        shell: bash
+        run: |
+          set -euo pipefail
+          cpu=$(awk -F ': ' '/^model name/ { print $2; exit }' /proc/cpuinfo || true)
+          if [ -z "$cpu" ] && command -v lscpu >/dev/null 2>&1; then
+            cpu=$(lscpu | awk -F: '/Model name/ { gsub(/^[ \t]+/, "", $2); print $2; exit }' || true)
+          fi
+          if [ -z "$cpu" ]; then
+            cpu=$(uname -m)
+          fi
+          echo "BENCH_CPU=$cpu" >> "$GITHUB_ENV"
+
+          py_exe=$(uv run --no-project --python 3.14.3 python -B -c "import sys; print(sys.executable)")
+          uv build --wheel --out-dir "$RUNNER_TEMP/wheels" .
+          uv build --python "$py_exe" --no-build-isolation --wheel --out-dir "$RUNNER_TEMP/wheels" native
+
+          uv venv --no-project --python "$py_exe" "$RUNNER_TEMP/dur-pure"
+          uv pip install --python "$RUNNER_TEMP/dur-pure/bin/python" --no-index --no-deps "$RUNNER_TEMP/wheels"/agentbuf-0.*.whl
+
+          uv venv --no-project --python "$py_exe" "$RUNNER_TEMP/dur-native"
+          uv pip install --python "$RUNNER_TEMP/dur-native/bin/python" --no-index --no-deps "$RUNNER_TEMP/wheels"/*.whl
+
+          mkdir -p benchmarks/results/linux-durability
+          {
+            echo "cpu=$cpu"
+            uname -a
+            "$py_exe" --version
+            df -T /tmp /dev/shm || true
+            sha256sum "$RUNNER_TEMP/wheels"/*.whl
+          } > benchmarks/results/linux-durability/environment.txt
+          cat benchmarks/results/linux-durability/environment.txt
+      - name: Run disk sync=True vs sync=False vs tmpfs benchmarks (pure, auto, resident)
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/dur-pure/bin/python" -B benchmarks/durability.py \
+            --dispatch pure --rounds 5 --warmup-rounds 1 --pin-cpu 0 --cpu "$BENCH_CPU" \
+            --out benchmarks/results/linux-durability/pure
+          "$RUNNER_TEMP/dur-native/bin/python" -B benchmarks/durability.py \
+            --dispatch auto --rounds 5 --warmup-rounds 1 --pin-cpu 0 --cpu "$BENCH_CPU" \
+            --out benchmarks/results/linux-durability/auto
+          "$RUNNER_TEMP/dur-native/bin/python" -B benchmarks/durability.py \
+            --dispatch resident --rounds 5 --warmup-rounds 1 --pin-cpu 0 --cpu "$BENCH_CPU" \
+            --out benchmarks/results/linux-durability/resident
+          for d in pure auto resident; do
+            cat "benchmarks/results/linux-durability/$d/summary.md" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+          done
+          cd benchmarks/results/linux-durability
+          (find . -maxdepth 3 -type f ! -name SHA256SUMS -exec sha256sum {} + | LC_ALL=C sort -k2) > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-durability-benchmark
+          path: benchmarks/results/linux-durability/
           if-no-files-found: error
           retention-days: 14

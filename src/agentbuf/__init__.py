@@ -14,7 +14,7 @@ from .errors import (
     VersionError,
 )
 from .reference import Reference, dump_ref, parse_ref
-from .storage import open_verified, publish
+from .storage import PruneResult, open_verified, prune, publish
 
 __all__ = [
     "AgentBufError",
@@ -22,6 +22,7 @@ __all__ = [
     "IntegrityError",
     "LimitError",
     "PathError",
+    "PruneResult",
     "PublishCommittedError",
     "Reference",
     "StructureError",
@@ -32,6 +33,7 @@ __all__ = [
     "pack_rows",
     "parse_ref",
     "preload",
+    "prune",
     "publish",
     "read_buffer",
 ]

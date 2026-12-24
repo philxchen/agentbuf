@@ -65,7 +65,7 @@ class ReleaseBenchmarkTests(unittest.TestCase):
                     "cpu": "TestCPU",
                     "platform": "Linux-test",
                     "python": "3.14.3",
-                    "agentbuf": "0.1.0",
+                    "agentbuf": "0.2.0",
                     "page_B": page_size,
                     "wheel_sha256": "a" * 64,
                     "script_sha256": script_sha,

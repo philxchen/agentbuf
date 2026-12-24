@@ -35,6 +35,21 @@ struct BufferGuard {
     }
 };
 
+struct MemGuard {
+    char *ptr = nullptr;
+
+    explicit MemGuard(std::size_t bytes) : ptr(static_cast<char *>(PyMem_Malloc(bytes))) {}
+
+    bool grow(std::size_t bytes) {
+        char *next = static_cast<char *>(PyMem_Realloc(ptr, bytes));
+        if (!next) return false;
+        ptr = next;
+        return true;
+    }
+
+    ~MemGuard() { PyMem_Free(ptr); }
+};
+
 inline PyObject *decode_scalar(const char *p, char code) {
     switch (code) {
         case 'b': {
@@ -133,6 +148,148 @@ inline bool batch_is_open(PyObject *open_flag) {
            PyList_GET_ITEM(open_flag, 0) == Py_True;
 }
 
+inline bool validate_codes_and_stride(
+    PyObject *codes_obj, PyObject *stride_obj, const char *&codes, Py_ssize_t &width, std::size_t &stride
+) {
+    width = PyBytes_GET_SIZE(codes_obj);
+    codes = PyBytes_AS_STRING(codes_obj);
+    const Py_ssize_t stride_arg = PyLong_AsSsize_t(stride_obj);
+    if (stride_arg == -1 && PyErr_Occurred()) return false;
+    const std::ptrdiff_t expected = compute_stride(codes, static_cast<std::size_t>(width));
+    if (expected <= 0 || stride_arg != static_cast<Py_ssize_t>(expected)) {
+        PyErr_SetString(PyExc_ValueError, "invalid schema stride");
+        return false;
+    }
+    stride = static_cast<std::size_t>(expected);
+    return true;
+}
+
+inline PyObject *build_pack_result(
+    const char *buf, std::size_t offset, std::size_t count, PyObject *fallback
+) {
+    PyObject *data = PyBytes_FromStringAndSize(buf, static_cast<Py_ssize_t>(offset));
+    if (!data) {
+        Py_XDECREF(fallback);
+        return nullptr;
+    }
+    PyObject *count_obj = PyLong_FromSsize_t(static_cast<Py_ssize_t>(count));
+    if (!count_obj) {
+        Py_DECREF(data);
+        Py_XDECREF(fallback);
+        return nullptr;
+    }
+    PyObject *res = fallback ? PyTuple_Pack(3, data, count_obj, fallback)
+                             : PyTuple_Pack(2, data, count_obj);
+    Py_DECREF(data);
+    Py_DECREF(count_obj);
+    Py_XDECREF(fallback);
+    return res;
+}
+
+template <bool OwnedRow, class NextRowFn>
+PyObject *pack_rows_impl(
+    const char *codes,
+    Py_ssize_t width,
+    std::size_t stride,
+    std::size_t max_rows,
+    const char *prefix,
+    std::size_t prefix_len,
+    NextRowFn next_row
+) {
+    if (max_rows == 0) {
+        return build_pack_result(prefix, prefix_len, 0, nullptr);
+    }
+    constexpr auto kMaxSsize = static_cast<std::size_t>(PY_SSIZE_T_MAX);
+    std::size_t cap_rows = 0;
+    std::size_t cap_bytes = 0;
+    if (!init_batch_capacity(max_rows, prefix_len, stride, kMaxSsize, cap_rows, cap_bytes)) {
+        PyErr_NoMemory();
+        return nullptr;
+    }
+    MemGuard buf(cap_bytes);
+    if (!buf.ptr) {
+        PyErr_NoMemory();
+        return nullptr;
+    }
+    if (prefix_len) std::memcpy(buf.ptr, prefix, prefix_len);
+    std::size_t offset = prefix_len;
+    std::size_t count = 0;
+    PyObject *fallback = nullptr;
+
+    while (count < max_rows) {
+        if ((count & 4095) == 4095 && PyErr_CheckSignals() < 0) return nullptr;
+        PyObject *row = next_row(count);
+        if (!row) {
+            if (OwnedRow && PyErr_Occurred()) return nullptr;
+            break;
+        }
+        if (count == cap_rows) {
+            std::size_t next_rows = 0;
+            std::size_t next_bytes = 0;
+            if (!next_growth_rows(cap_rows, max_rows, prefix_len, stride, kMaxSsize, next_rows, next_bytes) ||
+                !buf.grow(next_bytes)) {
+                if constexpr (OwnedRow) Py_DECREF(row);
+                PyErr_NoMemory();
+                return nullptr;
+            }
+            cap_rows = next_rows;
+            cap_bytes = next_bytes;
+        }
+        int py_err = 0;
+        if (!encode_row(codes, width, row, buf.ptr + offset, py_err)) {
+            if (py_err) {
+                if constexpr (OwnedRow) Py_DECREF(row);
+                return nullptr;
+            }
+            fallback = OwnedRow ? row : Py_NewRef(row);
+            break;
+        }
+        if constexpr (OwnedRow) Py_DECREF(row);
+        offset += stride;
+        ++count;
+    }
+    return build_pack_result(buf.ptr, offset, count, fallback);
+}
+
+// --- Shared GC hooks for ColumnIter and ScanIter ---
+
+template <class IterObj>
+int iter_traverse(IterObj *self, visitproc visit, void *arg) {
+    Py_VISIT(Py_TYPE(self));
+    Py_VISIT(self->data);
+    Py_VISIT(self->open_flag);
+    return 0;
+}
+
+template <class IterObj>
+int iter_clear(IterObj *self) {
+    Py_CLEAR(self->data);
+    Py_CLEAR(self->open_flag);
+    return 0;
+}
+
+template <class IterObj>
+void iter_dealloc(IterObj *self) {
+    PyTypeObject *tp = Py_TYPE(self);
+    PyObject_GC_UnTrack(self);
+    iter_clear(self);
+    PyMem_Free(self->buf);
+    self->buf = nullptr;
+    tp->tp_free(reinterpret_cast<PyObject *>(self));
+    Py_DECREF(tp);
+}
+
+template <class IterObj>
+inline bool iter_check_open(IterObj *self) {
+    if (!self->data) return false;
+    if (!batch_is_open(self->open_flag)) {
+        Py_CLEAR(self->data);
+        PyErr_SetString(PyExc_ValueError, "batch is closed");
+        return false;
+    }
+    return true;
+}
+
 // --- ColumnIter ---
 
 struct ColumnIterObject {
@@ -153,81 +310,52 @@ struct ColumnIterObject {
 static PyTypeObject *ColumnIterType = nullptr;
 static PyTypeObject *ScanIterType = nullptr;
 
-int column_iter_traverse(ColumnIterObject *self, visitproc visit, void *arg) {
-    Py_VISIT(Py_TYPE(self));
-    Py_VISIT(self->data);
-    Py_VISIT(self->open_flag);
-    return 0;
-}
-
-int column_iter_clear(ColumnIterObject *self) {
-    Py_CLEAR(self->data);
-    Py_CLEAR(self->open_flag);
-    return 0;
-}
-
-void column_iter_dealloc(ColumnIterObject *self) {
-    PyTypeObject *tp = Py_TYPE(self);
-    PyObject_GC_UnTrack(self);
-    column_iter_clear(self);
-    PyMem_Free(self->buf);
-    self->buf = nullptr;
-    tp->tp_free(reinterpret_cast<PyObject *>(self));
-    Py_DECREF(tp);
-}
-
 PyObject *column_iter_iternext(ColumnIterObject *self) {
-    if (!self->data) return nullptr;
-    if (!batch_is_open(self->open_flag)) {
-        Py_CLEAR(self->data);
-        PyErr_SetString(PyExc_ValueError, "batch is closed");
-        return nullptr;
-    }
+    if (!iter_check_open(self)) return nullptr;
     if (self->buf_pos == self->buf_len) {
         if (self->remaining == 0) {
             Py_CLEAR(self->data);
             return nullptr;
         }
-        std::size_t take = self->remaining < kColumnChunkRows ? self->remaining : kColumnChunkRows;
+        const std::size_t take = std::min(self->remaining, kColumnChunkRows);
         BufferGuard guard;
         if (!guard.acquire(self->data)) return nullptr;
-
         if (guard.view.len < 0) {
             PyErr_SetString(PyExc_ValueError, "invalid buffer length");
             return nullptr;
         }
-        const std::size_t view_len = static_cast<std::size_t>(guard.view.len);
-        const std::size_t stride = self->stride;
-        const std::size_t elem_size = self->elem_size;
         if (!check_iter_chunk_bounds(
-                self->next_byte, view_len, take, stride, self->col_offset, elem_size
+                self->next_byte,
+                static_cast<std::size_t>(guard.view.len),
+                take,
+                self->stride,
+                self->col_offset,
+                self->elem_size
             )) {
             PyErr_SetString(PyExc_ValueError, "batch buffer truncated");
             return nullptr;
         }
-
         copy_column_chunk(
             static_cast<const char *>(guard.view.buf),
             self->next_byte,
             self->col_offset,
-            stride,
-            elem_size,
+            self->stride,
+            self->elem_size,
             take,
             self->buf
         );
-        self->next_byte += take * stride;
+        self->next_byte += take * self->stride;
         self->remaining -= take;
         self->buf_pos = 0;
         self->buf_len = take;
     }
-    const char *p = self->buf + (self->buf_pos++) * self->elem_size;
-    return decode_scalar(p, self->type_code);
+    return decode_scalar(self->buf + (self->buf_pos++) * self->elem_size, self->type_code);
 }
 
 PyType_Slot column_iter_slots[] = {
-    {Py_tp_dealloc, reinterpret_cast<void *>(column_iter_dealloc)},
-    {Py_tp_traverse, reinterpret_cast<void *>(column_iter_traverse)},
-    {Py_tp_clear, reinterpret_cast<void *>(column_iter_clear)},
+    {Py_tp_dealloc, reinterpret_cast<void *>(iter_dealloc<ColumnIterObject>)},
+    {Py_tp_traverse, reinterpret_cast<void *>(iter_traverse<ColumnIterObject>)},
+    {Py_tp_clear, reinterpret_cast<void *>(iter_clear<ColumnIterObject>)},
     {Py_tp_iter, reinterpret_cast<void *>(PyObject_SelfIter)},
     {Py_tp_iternext, reinterpret_cast<void *>(column_iter_iternext)},
     {0, nullptr},
@@ -259,56 +387,27 @@ struct ScanIterObject {
     char codes[256];
 };
 
-int scan_iter_traverse(ScanIterObject *self, visitproc visit, void *arg) {
-    Py_VISIT(Py_TYPE(self));
-    Py_VISIT(self->data);
-    Py_VISIT(self->open_flag);
-    return 0;
-}
-
-int scan_iter_clear(ScanIterObject *self) {
-    Py_CLEAR(self->data);
-    Py_CLEAR(self->open_flag);
-    return 0;
-}
-
-void scan_iter_dealloc(ScanIterObject *self) {
-    PyTypeObject *tp = Py_TYPE(self);
-    PyObject_GC_UnTrack(self);
-    scan_iter_clear(self);
-    PyMem_Free(self->buf);
-    self->buf = nullptr;
-    tp->tp_free(reinterpret_cast<PyObject *>(self));
-    Py_DECREF(tp);
-}
-
 PyObject *scan_iter_iternext(ScanIterObject *self) {
-    if (!self->data) return nullptr;
-    if (!batch_is_open(self->open_flag)) {
-        Py_CLEAR(self->data);
-        PyErr_SetString(PyExc_ValueError, "batch is closed");
-        return nullptr;
-    }
+    if (!iter_check_open(self)) return nullptr;
     if (self->buf_pos == self->buf_len) {
         if (self->remaining == 0) {
             Py_CLEAR(self->data);
             return nullptr;
         }
-        std::size_t take = self->remaining < self->chunk_rows ? self->remaining : self->chunk_rows;
+        const std::size_t take = std::min(self->remaining, self->chunk_rows);
         BufferGuard guard;
         if (!guard.acquire(self->data)) return nullptr;
-
         if (guard.view.len < 0) {
             PyErr_SetString(PyExc_ValueError, "invalid buffer length");
             return nullptr;
         }
-        const std::size_t view_len = static_cast<std::size_t>(guard.view.len);
-        const std::size_t stride = self->stride;
-        if (!check_scan_chunk_bounds(self->next_byte, view_len, take, stride)) {
+        if (!check_scan_chunk_bounds(
+                self->next_byte, static_cast<std::size_t>(guard.view.len), take, self->stride
+            )) {
             PyErr_SetString(PyExc_ValueError, "batch buffer truncated");
             return nullptr;
         }
-        const std::size_t copy_bytes = take * stride;
+        const std::size_t copy_bytes = take * self->stride;
         std::memcpy(self->buf, static_cast<const char *>(guard.view.buf) + self->next_byte, copy_bytes);
         self->next_byte += copy_bytes;
         self->remaining -= take;
@@ -316,10 +415,9 @@ PyObject *scan_iter_iternext(ScanIterObject *self) {
         self->buf_len = take;
     }
     const char *row_ptr = self->buf + (self->buf_pos++) * self->stride;
-    const Py_ssize_t ncols = self->ncols;
-    PyObject *tup = PyTuple_New(ncols);
+    PyObject *tup = PyTuple_New(self->ncols);
     if (!tup) return nullptr;
-    for (Py_ssize_t i = 0; i < ncols; ++i) {
+    for (Py_ssize_t i = 0; i < self->ncols; ++i) {
         PyObject *item = decode_scalar(row_ptr + self->offsets[i], self->codes[i]);
         if (!item) {
             Py_DECREF(tup);
@@ -331,9 +429,9 @@ PyObject *scan_iter_iternext(ScanIterObject *self) {
 }
 
 PyType_Slot scan_iter_slots[] = {
-    {Py_tp_dealloc, reinterpret_cast<void *>(scan_iter_dealloc)},
-    {Py_tp_traverse, reinterpret_cast<void *>(scan_iter_traverse)},
-    {Py_tp_clear, reinterpret_cast<void *>(scan_iter_clear)},
+    {Py_tp_dealloc, reinterpret_cast<void *>(iter_dealloc<ScanIterObject>)},
+    {Py_tp_traverse, reinterpret_cast<void *>(iter_traverse<ScanIterObject>)},
+    {Py_tp_clear, reinterpret_cast<void *>(iter_clear<ScanIterObject>)},
     {Py_tp_iter, reinterpret_cast<void *>(PyObject_SelfIter)},
     {Py_tp_iternext, reinterpret_cast<void *>(scan_iter_iternext)},
     {0, nullptr},
@@ -365,164 +463,49 @@ static PyObject *pack_record(PyObject *, PyObject *const *args, Py_ssize_t nargs
 }
 
 // pack_batch(codes: bytes, stride: int, it: iterator, max_rows: int, prefix: bytes)
-// Returns (data, count) when all consumed rows fit, or (data, count, fallback_row) on fallback.
 static PyObject *pack_batch(PyObject *, PyObject *const *args, Py_ssize_t nargs) {
     if (nargs != 5 || !PyBytes_CheckExact(args[0]) || !PyLong_CheckExact(args[1]) ||
         !PyLong_CheckExact(args[3]) || !PyBytes_CheckExact(args[4])) {
         PyErr_SetString(PyExc_TypeError, "invalid pack_batch arguments");
         return nullptr;
     }
-    const Py_ssize_t width = PyBytes_GET_SIZE(args[0]);
-    const char *codes = PyBytes_AS_STRING(args[0]);
-    const Py_ssize_t stride_arg = PyLong_AsSsize_t(args[1]);
-    if (stride_arg == -1 && PyErr_Occurred()) return nullptr;
-    const std::ptrdiff_t expected_stride = compute_stride(codes, static_cast<std::size_t>(width));
-    if (expected_stride <= 0 || stride_arg != static_cast<Py_ssize_t>(expected_stride)) {
-        PyErr_SetString(PyExc_ValueError, "invalid schema stride");
-        return nullptr;
-    }
+    const char *codes = nullptr;
+    Py_ssize_t width = 0;
+    std::size_t stride = 0;
+    if (!validate_codes_and_stride(args[0], args[1], codes, width, stride)) return nullptr;
     PyObject *it = args[2];
     if (!PyIter_Check(it)) {
         PyErr_SetString(PyExc_TypeError, "expected an iterator");
         return nullptr;
     }
-    const Py_ssize_t max_rows_arg = PyLong_AsSsize_t(args[3]);
-    if (max_rows_arg < 0) {
+    const Py_ssize_t max_rows = PyLong_AsSsize_t(args[3]);
+    if (max_rows < 0) {
         if (PyErr_Occurred()) return nullptr;
         PyErr_SetString(PyExc_ValueError, "negative max_rows");
         return nullptr;
     }
-    const Py_ssize_t prefix_len_arg = PyBytes_GET_SIZE(args[4]);
-    const char *prefix = PyBytes_AS_STRING(args[4]);
-
-    if (max_rows_arg == 0) {
-        PyObject *data = PyBytes_FromStringAndSize(prefix, prefix_len_arg);
-        if (!data) return nullptr;
-        PyObject *zero = PyLong_FromSsize_t(0);
-        if (!zero) {
-            Py_DECREF(data);
-            return nullptr;
-        }
-        PyObject *res = PyTuple_Pack(2, data, zero);
-        Py_DECREF(data);
-        Py_DECREF(zero);
-        return res;
-    }
-
-    const std::size_t stride = static_cast<std::size_t>(expected_stride);
-    const std::size_t max_rows = static_cast<std::size_t>(max_rows_arg);
-    const std::size_t prefix_len = static_cast<std::size_t>(prefix_len_arg);
-    std::size_t cap_rows = 0;
-    std::size_t cap_bytes = 0;
-    if (!init_batch_capacity(
-            max_rows, prefix_len, stride, static_cast<std::size_t>(PY_SSIZE_T_MAX), cap_rows, cap_bytes
-        )) {
-        PyErr_NoMemory();
-        return nullptr;
-    }
-    char *buf = static_cast<char *>(PyMem_Malloc(cap_bytes));
-    if (!buf) {
-        PyErr_NoMemory();
-        return nullptr;
-    }
-    if (prefix_len) std::memcpy(buf, prefix, prefix_len);
-    std::size_t offset = prefix_len;
-    std::size_t count = 0;
-    PyObject *fallback = nullptr;
-
-    while (count < max_rows) {
-        if ((count & 4095) == 4095 && PyErr_CheckSignals() < 0) {
-            PyMem_Free(buf);
-            return nullptr;
-        }
-        PyObject *row = PyIter_Next(it);
-        if (!row) {
-            if (PyErr_Occurred()) {
-                PyMem_Free(buf);
-                return nullptr;
-            }
-            break;
-        }
-        if (count == cap_rows) {
-            std::size_t next_rows = 0;
-            std::size_t next_bytes = 0;
-            if (!next_growth_rows(
-                    cap_rows,
-                    max_rows,
-                    prefix_len,
-                    stride,
-                    static_cast<std::size_t>(PY_SSIZE_T_MAX),
-                    next_rows,
-                    next_bytes
-                )) {
-                Py_DECREF(row);
-                PyMem_Free(buf);
-                PyErr_NoMemory();
-                return nullptr;
-            }
-            char *next_buf = static_cast<char *>(PyMem_Realloc(buf, next_bytes));
-            if (!next_buf) {
-                Py_DECREF(row);
-                PyMem_Free(buf);
-                PyErr_NoMemory();
-                return nullptr;
-            }
-            buf = next_buf;
-            cap_rows = next_rows;
-            cap_bytes = next_bytes;
-        }
-        int py_err = 0;
-        if (!encode_row(codes, width, row, buf + offset, py_err)) {
-            if (py_err) {
-                Py_DECREF(row);
-                PyMem_Free(buf);
-                return nullptr;
-            }
-            fallback = row;
-            break;
-        }
-        Py_DECREF(row);
-        offset += stride;
-        ++count;
-    }
-
-    PyObject *data = PyBytes_FromStringAndSize(buf, static_cast<Py_ssize_t>(offset));
-    PyMem_Free(buf);
-    if (!data) {
-        Py_XDECREF(fallback);
-        return nullptr;
-    }
-    PyObject *count_obj = PyLong_FromSsize_t(static_cast<Py_ssize_t>(count));
-    if (!count_obj) {
-        Py_DECREF(data);
-        Py_XDECREF(fallback);
-        return nullptr;
-    }
-    PyObject *res = fallback ? PyTuple_Pack(3, data, count_obj, fallback)
-                             : PyTuple_Pack(2, data, count_obj);
-    Py_DECREF(data);
-    Py_DECREF(count_obj);
-    Py_XDECREF(fallback);
-    return res;
+    return pack_rows_impl<true>(
+        codes,
+        width,
+        stride,
+        static_cast<std::size_t>(max_rows),
+        PyBytes_AS_STRING(args[4]),
+        static_cast<std::size_t>(PyBytes_GET_SIZE(args[4])),
+        [it](std::size_t) { return PyIter_Next(it); }
+    );
 }
 
 // pack_seq(codes: bytes, stride: int, seq: list|tuple, start_idx: int, max_rows: int, prefix: bytes)
-// Direct index encoding for exact list/tuple inputs without iterator dispatch.
 static PyObject *pack_seq(PyObject *, PyObject *const *args, Py_ssize_t nargs) {
     if (nargs != 6 || !PyBytes_CheckExact(args[0]) || !PyLong_CheckExact(args[1]) ||
         !PyLong_CheckExact(args[3]) || !PyLong_CheckExact(args[4]) || !PyBytes_CheckExact(args[5])) {
         PyErr_SetString(PyExc_TypeError, "invalid pack_seq arguments");
         return nullptr;
     }
-    const Py_ssize_t width = PyBytes_GET_SIZE(args[0]);
-    const char *codes = PyBytes_AS_STRING(args[0]);
-    const Py_ssize_t stride_arg = PyLong_AsSsize_t(args[1]);
-    if (stride_arg == -1 && PyErr_Occurred()) return nullptr;
-    const std::ptrdiff_t expected_stride = compute_stride(codes, static_cast<std::size_t>(width));
-    if (expected_stride <= 0 || stride_arg != static_cast<Py_ssize_t>(expected_stride)) {
-        PyErr_SetString(PyExc_ValueError, "invalid schema stride");
-        return nullptr;
-    }
+    const char *codes = nullptr;
+    Py_ssize_t width = 0;
+    std::size_t stride = 0;
+    if (!validate_codes_and_stride(args[0], args[1], codes, width, stride)) return nullptr;
     PyObject *seq = args[2];
     const bool is_list = PyList_CheckExact(seq);
     if (!is_list && !PyTuple_CheckExact(seq)) {
@@ -538,111 +521,22 @@ static PyObject *pack_seq(PyObject *, PyObject *const *args, Py_ssize_t nargs) {
     }
     const Py_ssize_t seq_len = is_list ? PyList_GET_SIZE(seq) : PyTuple_GET_SIZE(seq);
     const Py_ssize_t avail = start_idx < seq_len ? seq_len - start_idx : 0;
-    const Py_ssize_t take_arg = avail < max_rows ? avail : max_rows;
-    const Py_ssize_t prefix_len_arg = PyBytes_GET_SIZE(args[5]);
-    const char *prefix = PyBytes_AS_STRING(args[5]);
-
-    if (take_arg == 0) {
-        PyObject *data = PyBytes_FromStringAndSize(prefix, prefix_len_arg);
-        if (!data) return nullptr;
-        PyObject *zero = PyLong_FromSsize_t(0);
-        if (!zero) {
-            Py_DECREF(data);
-            return nullptr;
-        }
-        PyObject *res = PyTuple_Pack(2, data, zero);
-        Py_DECREF(data);
-        Py_DECREF(zero);
-        return res;
-    }
-
-    const std::size_t stride = static_cast<std::size_t>(expected_stride);
-    const std::size_t take = static_cast<std::size_t>(take_arg);
-    const std::size_t prefix_len = static_cast<std::size_t>(prefix_len_arg);
-    std::size_t cap_rows = 0;
-    std::size_t cap_bytes = 0;
-    if (!init_batch_capacity(
-            take, prefix_len, stride, static_cast<std::size_t>(PY_SSIZE_T_MAX), cap_rows, cap_bytes
-        )) {
-        PyErr_NoMemory();
-        return nullptr;
-    }
-    char *buf = static_cast<char *>(PyMem_Malloc(cap_bytes));
-    if (!buf) {
-        PyErr_NoMemory();
-        return nullptr;
-    }
-    if (prefix_len) std::memcpy(buf, prefix, prefix_len);
-    std::size_t offset = prefix_len;
-    std::size_t count = 0;
-    PyObject *fallback = nullptr;
-
-    while (count < take) {
-        if ((count & 4095) == 4095 && PyErr_CheckSignals() < 0) {
-            PyMem_Free(buf);
-            return nullptr;
-        }
-        // Re-check list size in case a custom row or signal mutated it (defensive).
-        const Py_ssize_t idx = start_idx + static_cast<Py_ssize_t>(count);
-        if (is_list && idx >= PyList_GET_SIZE(seq)) break;
-        PyObject *row = is_list ? PyList_GET_ITEM(seq, idx) : PyTuple_GET_ITEM(seq, idx);
-        if (count == cap_rows) {
-            std::size_t next_rows = 0;
-            std::size_t next_bytes = 0;
-            if (!next_growth_rows(
-                    cap_rows,
-                    take,
-                    prefix_len,
-                    stride,
-                    static_cast<std::size_t>(PY_SSIZE_T_MAX),
-                    next_rows,
-                    next_bytes
-                )) {
-                PyMem_Free(buf);
-                PyErr_NoMemory();
-                return nullptr;
+    const Py_ssize_t take = avail < max_rows ? avail : max_rows;
+    return pack_rows_impl<false>(
+        codes,
+        width,
+        stride,
+        static_cast<std::size_t>(take),
+        PyBytes_AS_STRING(args[5]),
+        static_cast<std::size_t>(PyBytes_GET_SIZE(args[5])),
+        [seq, is_list, start_idx](std::size_t count) -> PyObject * {
+            const Py_ssize_t idx = start_idx + static_cast<Py_ssize_t>(count);
+            if (is_list) {
+                return idx < PyList_GET_SIZE(seq) ? PyList_GET_ITEM(seq, idx) : nullptr;
             }
-            char *next_buf = static_cast<char *>(PyMem_Realloc(buf, next_bytes));
-            if (!next_buf) {
-                PyMem_Free(buf);
-                PyErr_NoMemory();
-                return nullptr;
-            }
-            buf = next_buf;
-            cap_rows = next_rows;
-            cap_bytes = next_bytes;
+            return PyTuple_GET_ITEM(seq, idx);
         }
-        int py_err = 0;
-        if (!encode_row(codes, width, row, buf + offset, py_err)) {
-            if (py_err) {
-                PyMem_Free(buf);
-                return nullptr;
-            }
-            fallback = Py_NewRef(row);
-            break;
-        }
-        offset += stride;
-        ++count;
-    }
-
-    PyObject *data = PyBytes_FromStringAndSize(buf, static_cast<Py_ssize_t>(offset));
-    PyMem_Free(buf);
-    if (!data) {
-        Py_XDECREF(fallback);
-        return nullptr;
-    }
-    PyObject *count_obj = PyLong_FromSsize_t(static_cast<Py_ssize_t>(count));
-    if (!count_obj) {
-        Py_DECREF(data);
-        Py_XDECREF(fallback);
-        return nullptr;
-    }
-    PyObject *res = fallback ? PyTuple_Pack(3, data, count_obj, fallback)
-                             : PyTuple_Pack(2, data, count_obj);
-    Py_DECREF(data);
-    Py_DECREF(count_obj);
-    Py_XDECREF(fallback);
-    return res;
+    );
 }
 
 // all_finite_doubles(chunk: bytes|memoryview, stride: int, double_offsets: bytes) -> bool
@@ -657,13 +551,11 @@ static PyObject *all_finite_doubles(PyObject *, PyObject *const *args, Py_ssize_
         PyErr_SetString(PyExc_ValueError, "invalid stride");
         return nullptr;
     }
-    const Py_ssize_t off_bytes = PyBytes_GET_SIZE(args[2]);
-    const char *raw_offs = PyBytes_AS_STRING(args[2]);
     std::uint16_t offs[kMaxCols];
     std::size_t ndoubles = 0;
     if (!validate_double_offsets(
-            raw_offs,
-            static_cast<std::size_t>(off_bytes),
+            PyBytes_AS_STRING(args[2]),
+            static_cast<std::size_t>(PyBytes_GET_SIZE(args[2])),
             static_cast<std::size_t>(stride),
             offs,
             ndoubles
@@ -685,8 +577,7 @@ static PyObject *all_finite_doubles(PyObject *, PyObject *const *args, Py_ssize_
         offs,
         ndoubles
     );
-    if (finite) Py_RETURN_TRUE;
-    Py_RETURN_FALSE;
+    return PyBool_FromLong(finite);
 }
 
 // iter_column(data, open_flag, col_offset, type_code_ord, stride, start_byte, count)
@@ -703,7 +594,6 @@ static PyObject *iter_column(PyObject *, PyObject *const *args, Py_ssize_t nargs
     const Py_ssize_t start_byte = PyLong_AsSsize_t(args[5]);
     const Py_ssize_t count = PyLong_AsSsize_t(args[6]);
     if (PyErr_Occurred()) return nullptr;
-
     if (code_ord < 0 || code_ord > 127) {
         PyErr_SetString(PyExc_ValueError, "invalid type code");
         return nullptr;
@@ -718,15 +608,11 @@ static PyObject *iter_column(PyObject *, PyObject *const *args, Py_ssize_t nargs
         return nullptr;
     }
 
-    const std::size_t alloc_rows =
-        static_cast<std::size_t>(count) < kColumnChunkRows ? static_cast<std::size_t>(count) : kColumnChunkRows;
-    char *buf = nullptr;
-    if (alloc_rows > 0) {
-        buf = static_cast<char *>(PyMem_Malloc(alloc_rows * elem_size));
-        if (!buf) {
-            PyErr_NoMemory();
-            return nullptr;
-        }
+    const std::size_t alloc_rows = std::min(static_cast<std::size_t>(count), kColumnChunkRows);
+    char *buf = alloc_rows > 0 ? static_cast<char *>(PyMem_Malloc(alloc_rows * elem_size)) : nullptr;
+    if (alloc_rows > 0 && !buf) {
+        PyErr_NoMemory();
+        return nullptr;
     }
 
     auto *self = PyObject_GC_New(ColumnIterObject, ColumnIterType);
@@ -771,11 +657,10 @@ static PyObject *iter_scan(PyObject *, PyObject *const *args, Py_ssize_t nargs) 
         return nullptr;
     }
 
-    const char *raw_offs = PyBytes_AS_STRING(args[2]);
     const char *raw_codes = PyBytes_AS_STRING(args[3]);
     std::uint16_t offs[kMaxCols];
     if (!validate_scan_columns(
-            raw_offs,
+            PyBytes_AS_STRING(args[2]),
             static_cast<std::size_t>(PyBytes_GET_SIZE(args[2])),
             raw_codes,
             static_cast<std::size_t>(ncols),
@@ -798,13 +683,10 @@ static PyObject *iter_scan(PyObject *, PyObject *const *args, Py_ssize_t nargs) 
         PyErr_NoMemory();
         return nullptr;
     }
-    char *buf = nullptr;
-    if (alloc_bytes > 0) {
-        buf = static_cast<char *>(PyMem_Malloc(alloc_bytes));
-        if (!buf) {
-            PyErr_NoMemory();
-            return nullptr;
-        }
+    char *buf = alloc_bytes > 0 ? static_cast<char *>(PyMem_Malloc(alloc_bytes)) : nullptr;
+    if (alloc_bytes > 0 && !buf) {
+        PyErr_NoMemory();
+        return nullptr;
     }
 
     auto *self = PyObject_GC_New(ScanIterObject, ScanIterType);

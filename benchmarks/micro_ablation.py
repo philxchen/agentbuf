@@ -20,7 +20,6 @@ import mmap
 import os
 import platform
 import random
-import resource
 import shutil
 import statistics
 import subprocess
@@ -38,49 +37,13 @@ if str(HERE.parent) not in sys.path:
 
 import audit_jitter
 
-BASE_SCHEMA = (
-    ("utc", "q", "unix_s"),
-    ("count", "i", "items"),
-    ("elapsed", "i", "ms"),
-    ("ok", "b", "bool"),
-)
-MIXED_SCHEMA = BASE_SCHEMA + (("score", "d", "ratio"),)
+BASE_SCHEMA = audit_jitter.BASE_SCHEMA
+MIXED_SCHEMA = audit_jitter.MIXED_SCHEMA
 MODES = ("pure", "auto", "resident")
-
-
-def _rss_bytes() -> int:
-    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return rss if sys.platform == "darwin" else rss * 1024
-
-
-def _make_rows(n: int, *, mixed: bool = False) -> list[tuple]:
-    if mixed:
-        return [
-            (
-                1700000000 + i,
-                i % 1000,
-                i % 500,
-                i % 2,
-                (-0.0, 5e-324, 0.5, 1024.0)[i % 4],
-            )
-            for i in range(n)
-        ]
-    return [(1700000000 + i, i % 1000, i % 500, i % 2) for i in range(n)]
-
-
-def _iter_rows(n: int, *, mixed: bool = False):
-    if mixed:
-        vals = (-0.0, 5e-324, 0.5, 1024.0)
-        for i in range(n):
-            yield (1700000000 + i, i % 1000, i % 500, i % 2, vals[i % 4])
-    else:
-        for i in range(n):
-            yield (1700000000 + i, i % 1000, i % 500, i % 2)
-
-
-def _expected_elapsed_sum(n: int) -> int:
-    cycles, rem = divmod(n, 500)
-    return cycles * 124750 + rem * (rem - 1) // 2
+_rss_bytes = audit_jitter.rss_bytes
+_make_rows = audit_jitter.make_rows
+_iter_rows = audit_jitter.iter_rows
+_expected_elapsed_sum = audit_jitter.expected_elapsed_sum
 
 
 def _mincore_residency(path: Path) -> tuple[int, int]:

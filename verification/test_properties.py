@@ -45,6 +45,7 @@ from agentbuf import (  # noqa: E402
     pack_rows,
     parse_ref,
     preload,
+    prune,
     publish,
     read_buffer,
 )
@@ -667,8 +668,9 @@ class PropertyTests(unittest.TestCase):
         step_col=st.integers(min_value=0, max_value=5),
         step_scan=st.integers(min_value=0, max_value=5),
         use_mmap=st.booleans(),
+        sync=st.booleans(),
     )
-    def test_batch_lifecycle_close_and_mmap_release(self, nrows, step_col, step_scan, use_mmap):
+    def test_batch_lifecycle_close_and_mmap_release(self, nrows, step_col, step_scan, use_mmap, sync):
         # For use_mmap=True, create > 1 MiB file using wide 256-col schema (~530 rows > 1 MiB).
         if use_mmap:
             schema = tuple((f"c{i}", "q", "u") for i in range(64))  # 512 B/row -> 2050 rows = 1,049,640 B > 1 MiB
@@ -682,9 +684,13 @@ class PropertyTests(unittest.TestCase):
 
         def check_lifecycle(_use_native):
             with tempfile.TemporaryDirectory() as root:
-                ref = publish(root, "life.bin", schema, rows)
+                ref = publish(root, "life.bin", schema, rows, sync=sync)
                 with open_verified(root, ref, expected_schema=schema) as b:
                     raw_data = b._data
+                    # Unlinking while mapped must never trigger SIGBUS or invalidate live readers.
+                    pr = prune(root, max_files=0)
+                    self.assertEqual(pr.removed_files, 1)
+                    self.assertEqual(pr.remaining_files, 0)
                     col_it = b.column(schema[-1][0])
                     scan_it = b.scan([schema[0][0], schema[-1][0]])
                     done_it = b.column(schema[0][0], start=0, stop=min(2, actual_rows))

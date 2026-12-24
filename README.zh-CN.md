@@ -93,7 +93,7 @@ with TemporaryDirectory() as root:
         assert sum(batch.column("ms")) == 59
 ```
 
-调用方应独立指定可信 `root` 并提前建好父目录。`publish` 先写入 `0o600` 排他临时文件，切换为 `0o400` 并调用 `fsync`，再通过 `os.link` 原子提交。目标已存在时抛出 `FileExistsError`，不会覆盖已有数据。如果提交后删除临时文件或关闭目录描述符失败，可从 `PublishCommittedError.ref` 获取已提交文件引用。所有读取方关闭 `Batch` 前请保持文件不变，清理周期由调用方管理。
+调用方应独立指定可信 `root` 并提前建好父目录。`publish` 先写入 `0o600` 排他临时文件，切换为 `0o400`，在默认 `sync=True` 下调用 `fsync`，再通过 `os.link` 原子提交。在云盘上做同机临时交接时，可显式传入 `sync=False`（或把 `root` 放在 `/dev/shm` 等 `tmpfs` 上）以跳过文件 `fsync` 落盘屏障，同时保留 `0o400`、排他硬链接提交与消费端全量校验。目标已存在时抛出 `FileExistsError`，不会覆盖已有数据。如果提交后删除临时文件或关闭目录描述符失败，可从 `PublishCommittedError.ref` 获取已提交文件引用。所有读取方关闭 `Batch` 前请保持文件不变，清理周期由调用方管理。
 
 ### 双进程交接
 
@@ -115,9 +115,22 @@ PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --r
 
 两条命令通过管道分别传送 192 字节和 222 字节引用，并在 `$root` 下生成 `batches/demo.bin`（80 B）与 `runs/timing.bin`（17,000,040 B）。重复运行请新建目录。验收失败时消费者非零退出，只向 stderr 输出错误码或异常名。[test_handoff.py](tests/test_handoff.py) 覆盖了数据篡改、单位修改与行数不符等反例。
 
-### MCP 双工具交接示例
+### MCP 常驻 stdio 服务与双工具交接
 
-[mcp_tools.py](examples/mcp_tools.py) 演示了两个本地 Model Context Protocol (MCP) JSON-RPC 2.0 工具通过 Agent 上下文交接 10 万至 100 万行遥测数据（不在模型上下文中传递原始大数组，并支持用 `--tamper-unit` 演示 `ms` $\rightarrow$ `us` 单位漂移的 Fail-Closed 拦截）：
+[mcp_server.py](examples/mcp_server.py) 是一个纯标准库常驻 Model Context Protocol (MCP) JSON-RPC 2.0 stdio 服务：启动时调用一次 `agentbuf.preload()`，在服务端独占工作区内暴露 5 个可组合工具（`collect_telemetry`、`filter_telemetry`、`summarize_telemetry`、`inspect_workspace`、`prune_workspace`），只通过上下文传递 ~230 字节 `Reference` 而避免原始大数组进入模型上下文，可直接挂载到支持 stdio MCP 的客户端：
+
+```json
+{
+  "mcpServers": {
+    "agentbuf": {
+      "command": "python3",
+      "args": ["-B", "examples/mcp_server.py", "--no-sync", "--max-workspace-files", "32"]
+    }
+  }
+}
+```
+
+传入 `--root /path/to/workspace` 可跨会话保留文件（省略时默认使用随进程退出自动清理的 `TemporaryDirectory`），传入 `--max-workspace-files` / `--max-workspace-bytes` 可自动执行防 `SIGBUS` 的只 `unlink` 淘汰，需要每文件 `fsync` 落盘时去掉 `--no-sync`。同一常驻会话内，`filter_telemetry` 与 `summarize_telemetry` 的 `reference` 支持原始 5 键紧凑 JSON 字符串、结构化 5 键 JSON 对象（免引号转义）或当前服务端签发的批句柄（`runs/<batch_id>.bin` / `<batch_id>`，免转录 64 位 `sha256` 且仍走完整 `open_verified()` 校验），并在报错时附带 `detail:` 诊断块；`prune_workspace` 同步返回有界 `remaining_paths`。如需单次独立演示，[mcp_tools.py](examples/mcp_tools.py) 演示了一次采集与汇总交接（支持 `--tamper-unit` 模拟 `ms` $\rightarrow$ `us` 单位漂移的 Fail-Closed 拦截）：
 
 ```sh
 PYTHONPATH=src uv --no-cache run --no-project python -B examples/mcp_tools.py --rows 1000000
@@ -161,8 +174,9 @@ JSON 引用固定只有 5 个键：`version`（`1`）、`path`（内存批次为
 | --- | --- |
 | `pack_rows(schema, rows, *, max_bytes=8_388_608)` | 单遍读取 `rows` 并返回 `(bytes, Reference)`，遇第一条超限记录即停止。 |
 | `read_buffer(payload, ref, *, expected_schema, max_bytes=8_388_608)` | 核对内置 `bytes` 与内存 `Reference`（`path=None`）或原始 JSON `str`/`bytes`；传普通 `dict` 抛出 `TypeError`。 |
-| `publish(root, path, schema, rows)` | 在 `root` 下流式写出 `0o400` 只读文件并以 `os.link` 提交。 |
+| `publish(root, path, schema, rows, *, sync=True)` | 在 `root` 下流式写出 `0o400` 只读文件，默认 `sync=True` 时执行 `fsync`，并以 `os.link` 提交。 |
 | `open_verified(root, ref, *, expected_schema, max_bytes=268_435_456)` | 以 `O_DIRECTORY \| O_NOFOLLOW` 遍历目录、`O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK` 打开并校验 `S_ISREG`，全部通过才返回 `Batch`。 |
+| `prune(root, directory=None, *, max_age_s=None, max_bytes=None, max_files=None, orphan_age_s=None)` | 在固定单个目录内只做 `unlink`（不原地截断）淘汰过期或超配额 `AGBUF001` 文件及显式超龄 `.agentbuf-*` 孤儿临时文件，不触发在读 `mmap` 的 `SIGBUS`。 |
 | `dump_ref(ref)` / `parse_ref(raw, *, max_ref_bytes=131_072)` | 在不可变引用与紧凑 UTF-8 JSON 间转换，解析时拒绝任意深度的重复键。 |
 | `batch[i]` / `batch[start:stop]` | 返回单行元组或多行列表，支持负下标，拒绝 `bool`。 |
 | `batch.column(name, *, start=None, stop=None)` | 按 O(1) 额外内存惰性产出单列标量。 |
@@ -176,7 +190,7 @@ JSON 引用固定只有 5 个键：`version`（`1`）、`path`（内存批次为
 - 内存批次（`pack_rows` / `read_buffer`）默认上限为 8 MiB（含 40 字节头），双方均可通过 `max_bytes` 调整。
 - `parse_ref` 默认上限为 128 KiB UTF-8 JSON；schema 最多 256 列，规范 JSON 不超过 65,536 字节。
 - `open_verified` 默认上限为 256 MiB（`max_bytes=None` 可取消上限）；大于 1 MiB 的文件走只读 `mmap`。`publish` 需要支持硬链接的本地文件系统。
-- v0.1 非目标：变长字符串、嵌套对象、内置压缩、网络拉取、发送方鉴权及共享文件自动清理。缺失值可通过显式有效性标志列（例如 `("score_valid", "b", "flag")`）表达。
+- `AGBUF001` 核心非目标：变长字符串、嵌套对象、内置压缩、网络拉取与带外发送方鉴权。缺失值可通过显式有效性标志列（例如 `("score_valid", "b", "flag")`）表达；工作区回收由调用方按需通过 `prune()` 或会话级临时目录管理。
 
 ## 本地构建与安装
 
@@ -185,7 +199,7 @@ JSON 引用固定只有 5 个键：`version`（`1`）、`path`（内存批次为
 ```sh
 uv run --no-project python -B scripts/check_release.py
 uv venv .venv
-uv pip install --no-index --no-deps dist/agentbuf-0.1.0-py3-none-any.whl
+uv pip install --no-index --no-deps dist/agentbuf-0.2.0-py3-none-any.whl
 # 可选 C++23 原生加速包：
 uv build --no-build-isolation --wheel --out-dir dist native
 uv pip install --no-index --no-deps dist/agentbuf_native-*.whl
@@ -196,7 +210,7 @@ uv pip install --no-index --no-deps dist/agentbuf_native-*.whl
 
 ## 分阶段性能与消融结论
 
-各阶段耗时拆解、主机抖动审计及汇总 CSV 见 [benchmarks/README.zh-CN.md](benchmarks/README.zh-CN.md)、[agbuf001-ablation](benchmarks/reports/agbuf001-ablation/README.zh-CN.md) 与 [agbuf001-linux-ci](benchmarks/reports/agbuf001-linux-ci/README.zh-CN.md)。
+各阶段耗时拆解、主机抖动审计及汇总 CSV 见 [benchmarks/README.zh-CN.md](benchmarks/README.zh-CN.md)、[agbuf001-ablation](benchmarks/reports/agbuf001-ablation/README.zh-CN.md)、[agbuf001-linux-ci](benchmarks/reports/agbuf001-linux-ci/README.zh-CN.md) 与 [agbuf001-linux-durability](benchmarks/reports/agbuf001-linux-durability/README.zh-CN.md)。
 
 Apple M4 Pro（CPython 3.14.3）实测重点：
 
@@ -208,6 +222,7 @@ Linux CI（GitHub Actions Run `50803247757`，`Linux 7.0.0-1024-azure` x86_64，
 
 - 在 `AMD EPYC 9V45` 上，`mincore` 验证冷读前 `0/4,151` 个 4-KiB 页驻留（验收 `48.998 ms`），热读前 `4,151/4,151` 页全量驻留（验收 `8.545 ms`）。10 万行小整数内存测试耗时 `20.499 ms`（纯 Python）/ `6.453 ms`（自动原生），对照 `struct`/Arrow/Protobuf/MessagePack 为 `46.563–79.836 ms`；100 万行双进程文件交接耗时 `636.75 ms`（纯 Python）/ `408.81 ms`（自动原生，`mmap` 单列扫描 `6.597 ms` vs 纯 Python `35.875 ms`），对照 MessagePack/Arrow/JSON 为 `1,147.19–2,373.74 ms`。
 - 在 `Intel Xeon 6973P-C` 上，Azure 虚拟盘 `fsync` 占大批量 `publish()` 耗时的 70.1%–76.6%，且 `82.91 ms` 冷启动导入使常驻 worker 在 100–100,000 行快 14.7x–238.5x（`1.080–19.016 ms` vs `257.590–279.595 ms`）。
+- 在 Linux AWS（`Intel Xeon 6975P-C`、`Linux 7.0.0-1021-aws`，GitHub Actions Run `51600696894`，[agbuf001-linux-durability](benchmarks/reports/agbuf001-linux-durability/README.zh-CN.md)）上，`ext4` 启用 `publish(..., sync=False)` 后在 100–1,000,000 行全区间与 `/dev/shm`（`tmpfs`）差距仅 `0.01–0.20 ms`（`resident` 模式：100 行快 2.73x / -63.3% 且 IQR 从 30.8% 收敛至 3.6%，10k 行快 1.49x / -32.7%，100k 行快 1.16x–1.20x）；本机冷启动 `import agentbuf` 为 `28.40–28.67 ms`（较裸 Python 净增约 `19.9 ms`，`preload()` 仅增约 `1.0 ms`）。
 
 ## 测试与验证保障
 
@@ -226,7 +241,7 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 
 | 验证层 | 脚本 | 覆盖范围 |
 | --- | --- | --- |
-| Z3 SMT 模型证明 | [formal_proofs.py](verification/formal_proofs.py) | 列偏移与步长边界（`1..256` 列、`u64` 不回绕、`1 MiB` 分块对齐）、`PY_SSIZE_T_MAX` 容量边界、IEEE 754 `binary64` 位掩码、9 步优先级、POSIX 提交持久性、8 组反空洞负向变异与模型到代码核验 |
+| Z3 SMT 模型证明 | [formal_proofs.py](verification/formal_proofs.py) | 列偏移与步长边界（`1..256` 列、`u64` 不回绕、`1 MiB` 分块对齐）、`PY_SSIZE_T_MAX` 容量边界、IEEE 754 `binary64` 位掩码、9 步优先级、POSIX `sync`/提交持久性、`prune()` 防 `SIGBUS` 回收安全性、10 组反空洞负向变异与模型到代码核验 |
 | Hypothesis 性质差分 | [test_properties.py](verification/test_properties.py) | 随机 Schema、混合迭代器、`NATIVE_THRESHOLD` 边界、6 个原生导出符号与纯 Python 逐字节等价性、31 个封闭 `.code` 错误码、`Batch`/`mmap` 关闭失效与 CPython 引用计数稳定 |
 | 消毒器与 C++23 Fuzz | [run_sanitizers.py](verification/run_sanitizers.py)、[fuzz_native.cpp](verification/fuzz_native.cpp) | 使用 `-fsanitize=address,undefined` 编译测试 `_native.cpp`，并对共享生产头文件 [`_kernels.hpp`](native/src/agentbuf_native/_kernels.hpp) 执行模糊测试 |
 

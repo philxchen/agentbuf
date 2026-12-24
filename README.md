@@ -93,7 +93,7 @@ with TemporaryDirectory() as root:
         assert sum(batch.column("ms")) == 59
 ```
 
-Choose a trusted `root` independently of the message and create parent directories first. `publish` streams into a temporary `0o600` file, switches it to `0o400`, calls `fsync`, and commits via `os.link`. If the target already exists, `publish` raises `FileExistsError` and leaves the existing file untouched. If unlinking the temporary name or closing the directory fails after `os.link` commits, `PublishCommittedError.ref` identifies the published file. Keep files immutable until all readers close their batches; retention cleanup belongs to the caller.
+Choose a trusted `root` independently of the message and create parent directories first. `publish` streams into a temporary `0o600` file, switches it to `0o400`, calls `fsync` when `sync=True` (default), and commits via `os.link`. For ephemeral same-host handoffs on high-latency cloud disks, pass `sync=False` (or place `root` on `tmpfs` such as `/dev/shm`) to skip the file `fsync` barrier while keeping `0o400`, exclusive hard-link commits, and full consumer verification. If the target already exists, `publish` raises `FileExistsError` and leaves the existing file untouched. If unlinking the temporary name or closing the directory fails after `os.link` commits, `PublishCommittedError.ref` identifies the published file. Keep files immutable until all readers close their batches; retention cleanup belongs to the caller.
 
 ### Two-process handoff
 
@@ -115,9 +115,22 @@ PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --r
 
 The pipes carry 192 bytes and 222 bytes; `$root` holds `batches/demo.bin` (80 B) and `runs/timing.bin` (17,000,040 B). Use a fresh directory per run. On verification failure, the consumer exits nonzero and prints only the error code or exception name to stderr. See [test_handoff.py](tests/test_handoff.py) for tampered data, shifted unit, and wrong row count cases.
 
-### MCP tool-to-tool handoff
+### MCP tool-to-tool handoff and resident stdio MCP server
 
-[mcp_tools.py](examples/mcp_tools.py) demonstrates two local Model Context Protocol (MCP) JSON-RPC 2.0 tools passing 100,000 to 1,000,000 telemetry rows without flooding the LLM context window (and intercepting a simulated `ms` $\rightarrow$ `us` unit shift with `--tamper-unit`):
+[mcp_server.py](examples/mcp_server.py) is a pure-stdlib resident stdio Model Context Protocol (MCP) JSON-RPC 2.0 server that calls `agentbuf.preload()` once at startup and exposes five composable tools (`collect_telemetry`, `filter_telemetry`, `summarize_telemetry`, `inspect_workspace`, `prune_workspace`) over a server-owned workspace so raw numeric tables never enter the LLM context window:
+
+```json
+{
+  "mcpServers": {
+    "agentbuf": {
+      "command": "python3",
+      "args": ["-B", "examples/mcp_server.py", "--no-sync", "--max-workspace-files", "32"]
+    }
+  }
+}
+```
+
+Pass `--root /path/to/workspace` to persist files across sessions (omitting `--root` uses a per-session `TemporaryDirectory` cleaned up on exit), `--max-workspace-files` / `--max-workspace-bytes` for automatic `SIGBUS`-safe unlink retention, and omit `--no-sync` when per-file `fsync` durability is required. Within a resident server session, `filter_telemetry` and `summarize_telemetry` accept `reference` as a raw compact 5-key JSON string, a structured 5-key JSON object (avoiding string escaping), or a server-issued handle (`runs/<batch_id>.bin` / `<batch_id>`, avoiding `sha256` transcription while still running full `open_verified()` checks), and errors include a `detail:` diagnostic block alongside the canonical error code. For a standalone one-shot simulation, [mcp_tools.py](examples/mcp_tools.py) demonstrates a single collect-and-summarize round-trip (including `--tamper-unit` for `ms` $\rightarrow$ `us` interception):
 
 ```sh
 PYTHONPATH=src uv --no-cache run --no-project python -B examples/mcp_tools.py --rows 1000000
@@ -161,8 +174,9 @@ Trust boundary: SHA-256 detects tampering relative to a trusted reference, not s
 | --- | --- |
 | `pack_rows(schema, rows, *, max_bytes=8_388_608)` | Consumes `rows` in one pass and returns `(bytes, Reference)`. Stops at the first excess row. |
 | `read_buffer(payload, ref, *, expected_schema, max_bytes=8_388_608)` | Verifies exact `bytes` against a `Reference` (`path=None`) or raw JSON `str`/`bytes`. Plain `dict` raises `TypeError`. |
-| `publish(root, path, schema, rows)` | Streams rows to a `0o400` read-only file under `root` and commits via `os.link`. |
+| `publish(root, path, schema, rows, *, sync=True)` | Streams rows to a `0o400` read-only file under `root`, calls `fsync` when `sync=True`, and commits via `os.link`. |
 | `open_verified(root, ref, *, expected_schema, max_bytes=268_435_456)` | Traverses directories with `O_DIRECTORY \| O_NOFOLLOW`, opens with `O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK`, checks `S_ISREG`, and verifies before exposing rows. |
+| `prune(root, directory=None, *, max_age_s=None, max_bytes=None, max_files=None, orphan_age_s=None)` | Unlinks aged or excess `AGBUF001` files (and aged `.agentbuf-*` orphans when `orphan_age_s` is set) inside one pinned directory without truncating open `mmap` files. |
 | `dump_ref(ref)` / `parse_ref(raw, *, max_ref_bytes=131_072)` | Serializes or strictly parses UTF-8 JSON references, rejecting duplicate keys at any depth. |
 | `batch[i]` / `batch[start:stop]` | Returns a row tuple or a list of rows; supports negative indices and rejects `bool`. |
 | `batch.column(name, *, start=None, stop=None)` | Yields scalar column values lazily in O(1) extra space. |
@@ -176,7 +190,7 @@ Manage `Batch` instances with `with`. After closing, metadata (`schema`, `rows`,
 - Memory batches (`pack_rows` / `read_buffer`) default to 8 MiB including the 40-byte header; set `max_bytes` on both sides to raise or lower the budget.
 - `parse_ref` defaults to 128 KiB of UTF-8 JSON. Schemas allow 1 to 256 fields and at most 65,536 canonical UTF-8 JSON bytes.
 - `open_verified` defaults to 256 MiB (`max_bytes=None` disables the cap). Files over 1 MiB use read-only `mmap`. `publish` requires a local filesystem supporting hard links.
-- Non-goals in v0.1: variable-length strings, nested objects, built-in compression, network transport, sender authentication, and automatic retention cleanup. Missing values are modeled with an explicit validity flag column (such as `("score_valid", "b", "flag")`).
+- Non-goals in core `AGBUF001`: variable-length strings, nested objects, built-in compression, network transport, and out-of-band sender authentication. Missing values are modeled with an explicit validity flag column (such as `("score_valid", "b", "flag")`). Callers manage workspace retention explicitly via `prune()` or session-scoped temporary directories.
 
 ## Local build and installation
 
@@ -185,7 +199,7 @@ Run from a Git checkout with [uv](https://docs.astral.sh/uv/). `scripts/check_re
 ```sh
 uv run --no-project python -B scripts/check_release.py
 uv venv .venv
-uv pip install --no-index --no-deps dist/agentbuf-0.1.0-py3-none-any.whl
+uv pip install --no-index --no-deps dist/agentbuf-0.2.0-py3-none-any.whl
 # Optional C++23 acceleration package:
 uv build --no-build-isolation --wheel --out-dir dist native
 uv pip install --no-index --no-deps dist/agentbuf_native-*.whl
@@ -196,7 +210,7 @@ If `agentbuf-native` is installed, batches up to 16,384 rows stay on pure Python
 
 ## Stage-level performance and ablations
 
-Detailed stage decompositions, jitter audits, and pooled CSVs live in [benchmarks/README.md](benchmarks/README.md), [agbuf001-ablation](benchmarks/reports/agbuf001-ablation/README.md), and [agbuf001-linux-ci](benchmarks/reports/agbuf001-linux-ci/README.md).
+Detailed stage decompositions, jitter audits, and pooled CSVs live in [benchmarks/README.md](benchmarks/README.md), [agbuf001-ablation](benchmarks/reports/agbuf001-ablation/README.md), [agbuf001-linux-ci](benchmarks/reports/agbuf001-linux-ci/README.md), and [agbuf001-linux-durability](benchmarks/reports/agbuf001-linux-durability/README.md).
 
 On Apple M4 Pro (CPython 3.14.3):
 
@@ -208,6 +222,7 @@ On Linux CI (GitHub Actions run `50803247757`, `Linux 7.0.0-1024-azure` x86_64, 
 
 - On `AMD EPYC 9V45`, `mincore` verified 0/4,151 4-KiB pages resident before cold `open_verified` (`48.998 ms` verify) vs. 4,151/4,151 warm (`8.545 ms`). 100k small ints in memory finished in `20.499 ms` pure / `6.453 ms` auto native (vs. `46.563–79.836 ms` for `struct`, Arrow IPC, Protobuf, and MessagePack). The 1M-row file handoff finished in `636.75 ms` pure / `408.81 ms` auto native (`6.597 ms` `mmap` column scan vs. `35.875 ms` pure), compared with `1,147.19–2,373.74 ms` for MessagePack, Arrow IPC, and JSON.
 - On `Intel Xeon 6973P-C`, Azure virtual-disk `fsync` takes 70.1%–76.6% of large `publish()` latency, and `82.91 ms` cold Python + import time makes resident workers 14.7x–238.5x faster at 100–100,000 rows (`1.080–19.016 ms` vs. `257.590–279.595 ms`).
+- On Linux AWS (`Intel Xeon 6975P-C`, `Linux 7.0.0-1021-aws`, GitHub Actions run `51600696894`, [agbuf001-linux-durability](benchmarks/reports/agbuf001-linux-durability/README.md)), same-host paired `publish(..., sync=False)` on `ext4` matches `/dev/shm` (`tmpfs`) within `0.01–0.20 ms` across 100–1,000,000 rows (`resident`: 2.73x / -63.3% at 100 rows with IQR falling from 30.8% to 3.6%, 1.49x / -32.7% at 10k rows, 1.16x–1.20x at 100k rows), while cold `import agentbuf` takes `28.40–28.67 ms` (`~19.9 ms` above bare Python; `preload()` adds `~1.0 ms`).
 
 ## Tests and verification
 
@@ -226,7 +241,7 @@ Optional verification tooling lives under [verification/](verification/README.md
 
 | Layer | Script | What it checks |
 | --- | --- | --- |
-| Z3 SMT proofs | [formal_proofs.py](verification/formal_proofs.py) | Arithmetic/offset bounds (`1..256` columns, `u64` safety, `1 MiB` chunk alignment), `PY_SSIZE_T_MAX` capacity, IEEE 754 `binary64` bitmasks, 9-step precedence, POSIX publish durability, 8 anti-vacuous negative mutations, and model-to-code conformance |
+| Z3 SMT proofs | [formal_proofs.py](verification/formal_proofs.py) | Arithmetic/offset bounds (`1..256` columns, `u64` safety, `1 MiB` chunk alignment), `PY_SSIZE_T_MAX` capacity, IEEE 754 `binary64` bitmasks, 9-step precedence, POSIX publish sync/durability, `prune()` unlink-only retention safety, 10 anti-vacuous negative mutations, and model-to-code conformance |
 | Hypothesis differential tests | [test_properties.py](verification/test_properties.py) | Random schemas, mixed iterables, `NATIVE_THRESHOLD` boundaries, all 6 native symbols vs. pure Python, 31 closed `.code` errors, `Batch`/`mmap` close invalidation, and CPython refcount stability |
 | Sanitizers and C++23 fuzzing | [run_sanitizers.py](verification/run_sanitizers.py), [fuzz_native.cpp](verification/fuzz_native.cpp) | `_native.cpp` compiled with `-fsanitize=address,undefined` and kernel fuzzing over the shared [`_kernels.hpp`](native/src/agentbuf_native/_kernels.hpp) header |
 
