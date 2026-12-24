@@ -252,6 +252,9 @@ def run_benchmark(
             "native_available": has_native,
             "preload_native": preload_native,
             "sync": sync,
+            "revision": subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+            ).strip(),
             "rounds": rounds,
             "warmup_rounds": warmup_rounds,
             "host_stability": audit_jitter.proc_stat_delta(s0, s1),
@@ -264,12 +267,15 @@ def run_benchmark(
 
 def render_markdown(report: dict[str, Any]) -> str:
     meta = report["meta"]
+    hs = meta.get("host_stability", {})
+    steal = f"{hs['steal_pct']}%" if hs.get("steal_supported") else "n/a"
     lines = [
         "# Resident Stdio MCP Server vs Cold Subprocess Handoff",
         "",
         f"- **Host**: `{meta['cpu']}` · `{meta['platform']}` · `{meta['python']}`",
         f"- **Config**: `sync={meta['sync']}`, `preload_native={meta['preload_native']}` "
-        f"(native installed: `{meta['native_available']}`), `rounds={meta['rounds']}`",
+        f"(native installed: `{meta['native_available']}`), `rounds={meta['rounds']}`, "
+        f"`steal_pct={steal}`",
         "",
         "| Rows | Binary Payload B | Reference B / RPC Wire B | Cold 2-Proc MCP ms | Resident MCP ms (`collect` + `summarize`) | Speedup |",
         "| ---: | ---: | ---: | ---: | ---: | ---: |",

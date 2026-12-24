@@ -4,7 +4,8 @@
 
 | Version | Wire Protocol | Supported |
 | --- | --- | --- |
-| `0.1.x` | `AGBUF001` (`Reference` `version: 1`) | Yes |
+| `0.2.x` | `AGBUF001` (`Reference` `version: 1`) | Yes |
+| `0.1.x` | `AGBUF001` (`Reference` `version: 1`) | No |
 
 ## Threat Model and Verification Boundary
 
