@@ -199,7 +199,7 @@ JSON 引用固定只有 5 个键：`version`（`1`）、`path`（内存批次为
 ```sh
 uv run --no-project python -B scripts/check_release.py
 uv venv .venv
-uv pip install --no-index --no-deps dist/agentbuf-0.1.0-py3-none-any.whl
+uv pip install --no-index --no-deps dist/agentbuf-0.2.0-py3-none-any.whl
 # 可选 C++23 原生加速包：
 uv build --no-build-isolation --wheel --out-dir dist native
 uv pip install --no-index --no-deps dist/agentbuf_native-*.whl
@@ -210,7 +210,7 @@ uv pip install --no-index --no-deps dist/agentbuf_native-*.whl
 
 ## 分阶段性能与消融结论
 
-各阶段耗时拆解、主机抖动审计及汇总 CSV 见 [benchmarks/README.zh-CN.md](benchmarks/README.zh-CN.md)、[agbuf001-ablation](benchmarks/reports/agbuf001-ablation/README.zh-CN.md) 与 [agbuf001-linux-ci](benchmarks/reports/agbuf001-linux-ci/README.zh-CN.md)。
+各阶段耗时拆解、主机抖动审计及汇总 CSV 见 [benchmarks/README.zh-CN.md](benchmarks/README.zh-CN.md)、[agbuf001-ablation](benchmarks/reports/agbuf001-ablation/README.zh-CN.md)、[agbuf001-linux-ci](benchmarks/reports/agbuf001-linux-ci/README.zh-CN.md) 与 [agbuf001-linux-durability](benchmarks/reports/agbuf001-linux-durability/README.zh-CN.md)。
 
 Apple M4 Pro（CPython 3.14.3）实测重点：
 
@@ -222,6 +222,7 @@ Linux CI（GitHub Actions Run `50803247757`，`Linux 7.0.0-1024-azure` x86_64，
 
 - 在 `AMD EPYC 9V45` 上，`mincore` 验证冷读前 `0/4,151` 个 4-KiB 页驻留（验收 `48.998 ms`），热读前 `4,151/4,151` 页全量驻留（验收 `8.545 ms`）。10 万行小整数内存测试耗时 `20.499 ms`（纯 Python）/ `6.453 ms`（自动原生），对照 `struct`/Arrow/Protobuf/MessagePack 为 `46.563–79.836 ms`；100 万行双进程文件交接耗时 `636.75 ms`（纯 Python）/ `408.81 ms`（自动原生，`mmap` 单列扫描 `6.597 ms` vs 纯 Python `35.875 ms`），对照 MessagePack/Arrow/JSON 为 `1,147.19–2,373.74 ms`。
 - 在 `Intel Xeon 6973P-C` 上，Azure 虚拟盘 `fsync` 占大批量 `publish()` 耗时的 70.1%–76.6%，且 `82.91 ms` 冷启动导入使常驻 worker 在 100–100,000 行快 14.7x–238.5x（`1.080–19.016 ms` vs `257.590–279.595 ms`）。
+- 在 Linux AWS（`Intel Xeon 6975P-C`、`Linux 7.0.0-1021-aws`，GitHub Actions Run `51600696894`，[agbuf001-linux-durability](benchmarks/reports/agbuf001-linux-durability/README.zh-CN.md)）上，`ext4` 启用 `publish(..., sync=False)` 后在 100–1,000,000 行全区间与 `/dev/shm`（`tmpfs`）差距仅 `0.01–0.20 ms`（`resident` 模式：100 行快 2.73x / -63.3% 且 IQR 从 30.8% 收敛至 3.6%，10k 行快 1.49x / -32.7%，100k 行快 1.16x–1.20x）；本机冷启动 `import agentbuf` 为 `28.40–28.67 ms`（较裸 Python 净增约 `19.9 ms`，`preload()` 仅增约 `1.0 ms`）。
 
 ## 测试与验证保障
 

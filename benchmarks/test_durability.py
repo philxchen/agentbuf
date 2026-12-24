@@ -1,5 +1,7 @@
-"""Smoke tests for the publish durability (sync=True/False vs tmpfs) benchmark driver."""
+"""Smoke tests for durability.py and audit tests for the archived Linux durability report."""
 
+import hashlib
+import json
 import sys
 import tempfile
 import unittest
@@ -11,6 +13,8 @@ if str(HERE) not in sys.path:
 SRC = HERE.parent / "src"
 
 import durability
+
+REPORT_DIR = HERE / "reports/agbuf001-linux-durability"
 
 
 class DurabilityBenchmarkTests(unittest.TestCase):
@@ -60,6 +64,37 @@ class DurabilityBenchmarkTests(unittest.TestCase):
         self.assertIn("Disk `sync=True` ms", md)
         self.assertIn("`tmpfs` `sync=True` ms", md)
         self.assertIsInstance(durability._native_installed(), bool)
+
+
+class Agbuf001LinuxDurabilityReportTests(unittest.TestCase):
+    def test_checksum_manifest(self):
+        manifest = (REPORT_DIR / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+        files = sorted(
+            p.relative_to(REPORT_DIR).as_posix()
+            for p in REPORT_DIR.rglob("*")
+            if p.is_file() and p.name != "SHA256SUMS"
+        )
+        expected = [
+            f"{hashlib.sha256((REPORT_DIR / rel).read_bytes()).hexdigest()}  {rel}" for rel in files
+        ]
+        self.assertEqual(manifest, expected)
+
+    def test_archived_durability_summaries_and_invariants(self):
+        for dispatch, expect_native in (("pure", False), ("auto", True), ("resident", True)):
+            raw = json.loads((REPORT_DIR / dispatch / "raw.json").read_text(encoding="utf-8"))
+            summary = json.loads((REPORT_DIR / dispatch / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(durability.summarize_durability(raw), summary)
+            meta = summary["meta"]
+            self.assertEqual(meta["cpu"], "Intel(R) Xeon(R) 6975P-C")
+            self.assertEqual(meta["python"], "CPython 3.14.3")
+            self.assertEqual(meta["dispatch"], dispatch)
+            self.assertIs(meta["native_available"], expect_native)
+            self.assertEqual(meta["host_stability"]["steal_pct"], 0.0)
+            self.assertEqual(len(summary["entries"]), 20)
+            self.assertEqual(len(summary["paired_comparisons"]), 5)
+            for pair in summary["paired_comparisons"]:
+                self.assertGreater(pair["disk_nosync_speedup_x"], 1.0)
+                self.assertGreater(pair["tmpfs_sync_speedup_vs_disk_sync_x"], 1.0)
 
 
 if __name__ == "__main__":

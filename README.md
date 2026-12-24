@@ -199,7 +199,7 @@ Run from a Git checkout with [uv](https://docs.astral.sh/uv/). `scripts/check_re
 ```sh
 uv run --no-project python -B scripts/check_release.py
 uv venv .venv
-uv pip install --no-index --no-deps dist/agentbuf-0.1.0-py3-none-any.whl
+uv pip install --no-index --no-deps dist/agentbuf-0.2.0-py3-none-any.whl
 # Optional C++23 acceleration package:
 uv build --no-build-isolation --wheel --out-dir dist native
 uv pip install --no-index --no-deps dist/agentbuf_native-*.whl
@@ -210,7 +210,7 @@ If `agentbuf-native` is installed, batches up to 16,384 rows stay on pure Python
 
 ## Stage-level performance and ablations
 
-Detailed stage decompositions, jitter audits, and pooled CSVs live in [benchmarks/README.md](benchmarks/README.md), [agbuf001-ablation](benchmarks/reports/agbuf001-ablation/README.md), and [agbuf001-linux-ci](benchmarks/reports/agbuf001-linux-ci/README.md).
+Detailed stage decompositions, jitter audits, and pooled CSVs live in [benchmarks/README.md](benchmarks/README.md), [agbuf001-ablation](benchmarks/reports/agbuf001-ablation/README.md), [agbuf001-linux-ci](benchmarks/reports/agbuf001-linux-ci/README.md), and [agbuf001-linux-durability](benchmarks/reports/agbuf001-linux-durability/README.md).
 
 On Apple M4 Pro (CPython 3.14.3):
 
@@ -222,6 +222,7 @@ On Linux CI (GitHub Actions run `50803247757`, `Linux 7.0.0-1024-azure` x86_64, 
 
 - On `AMD EPYC 9V45`, `mincore` verified 0/4,151 4-KiB pages resident before cold `open_verified` (`48.998 ms` verify) vs. 4,151/4,151 warm (`8.545 ms`). 100k small ints in memory finished in `20.499 ms` pure / `6.453 ms` auto native (vs. `46.563–79.836 ms` for `struct`, Arrow IPC, Protobuf, and MessagePack). The 1M-row file handoff finished in `636.75 ms` pure / `408.81 ms` auto native (`6.597 ms` `mmap` column scan vs. `35.875 ms` pure), compared with `1,147.19–2,373.74 ms` for MessagePack, Arrow IPC, and JSON.
 - On `Intel Xeon 6973P-C`, Azure virtual-disk `fsync` takes 70.1%–76.6% of large `publish()` latency, and `82.91 ms` cold Python + import time makes resident workers 14.7x–238.5x faster at 100–100,000 rows (`1.080–19.016 ms` vs. `257.590–279.595 ms`).
+- On Linux AWS (`Intel Xeon 6975P-C`, `Linux 7.0.0-1021-aws`, GitHub Actions run `51600696894`, [agbuf001-linux-durability](benchmarks/reports/agbuf001-linux-durability/README.md)), same-host paired `publish(..., sync=False)` on `ext4` matches `/dev/shm` (`tmpfs`) within `0.01–0.20 ms` across 100–1,000,000 rows (`resident`: 2.73x / -63.3% at 100 rows with IQR falling from 30.8% to 3.6%, 1.49x / -32.7% at 10k rows, 1.16x–1.20x at 100k rows), while cold `import agentbuf` takes `28.40–28.67 ms` (`~19.9 ms` above bare Python; `preload()` adds `~1.0 ms`).
 
 ## Tests and verification
 
