@@ -1,0 +1,33 @@
+name: Workflow / Integration Proposal
+description: Propose a new integration, transport boundary, or protocol enhancement.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Describe your multi-tool / multi-process workflow
+      description: Which tool produces the numeric rows, which downstream tool consumes them, and why can't the producer return a summary directly?
+    validations:
+      required: true
+
+  - type: textarea
+    id: topology
+    attributes:
+      label: Execution topology & storage ownership
+      description: Same-host shared directory, byte pipe, MCP host (which client?), or cross-host transport? Who owns directory creation and retention cleanup?
+    validations:
+      required: true
+
+  - type: textarea
+    id: schema_scale
+    attributes:
+      label: Schema shape & data scale
+      description: Column types, units, typical row counts, and latency/memory constraints.
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change or question
+      description: Note that `src/agentbuf/` must remain zero-dependency Python 3.11+ stdlib per PROTOCOL.md.
+    validations:
+      required: true
