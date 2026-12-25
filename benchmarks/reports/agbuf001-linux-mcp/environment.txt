@@ -1,0 +1,8 @@
+cpu=AMD EPYC 7763 64-Core Processor
+Linux runnervmee2he 7.0.0-1024-azure #25-Ubuntu SMP PREEMPT Wed Dec  2 14:21:04 UTC 2026 x86_64 GNU/Linux
+Python 3.14.3
+Filesystem     Type  1K-blocks     Used Available Use% Mounted on
+/dev/root      ext4  151361008 61522904  89821720  41% /
+tmpfs          tmpfs   8183300        0   8183300   0% /dev/shm
+79c908d262c942ad3f262e8d7f9f7cb824e06e738d6f1015b7b78cc1991f3e35  $RUNNER_TEMP/wheels/agentbuf-0.2.0-py3-none-any.whl
+f5cbd99faec3be5fc1538fea9c3186a7f0b1cae1666f083e57b7e2df62195447  $RUNNER_TEMP/wheels/agentbuf_native-0.2.0-cp314-cp314-linux_x86_64.whl

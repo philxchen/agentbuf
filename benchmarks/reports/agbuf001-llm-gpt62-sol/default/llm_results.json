@@ -1,0 +1,378 @@
+{
+  "meta": {
+    "timestamp_utc": "2026-12-24T23:54:24.612746+00:00",
+    "platform": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+    "python": "CPython 3.14.3",
+    "native_available": true,
+    "revision": "16c00488c6c6d809f6ffe2e3ca80c1cef28375ce"
+  },
+  "provider": "openai",
+  "model": "gpt-6.2-sol",
+  "summary": {
+    "arms": {
+      "inline_csv": {
+        "trials": 3,
+        "trap_trials": 1,
+        "accurate_count": 3,
+        "accuracy_rate_pct": 100.0,
+        "hallucination_count": 0,
+        "hallucination_rate_pct": 0.0,
+        "unit_error_count": 0,
+        "unit_error_rate_pct": 0.0,
+        "intercepted_count": 0,
+        "interception_rate_pct": 0.0,
+        "parse_error_count": 0,
+        "parse_error_rate_pct": 0.0,
+        "prompt_bytes_total": 14658,
+        "prompt_tokens_total": 7856,
+        "completion_tokens_total": 34,
+        "reasoning_tokens_total": 0,
+        "total_tokens_total": 7890,
+        "mean_local_ms": 0.0,
+        "mean_llm_ms": 2507.63,
+        "mean_e2e_ms": 2507.63
+      },
+      "inline_json_objects": {
+        "trials": 3,
+        "trap_trials": 1,
+        "accurate_count": 3,
+        "accuracy_rate_pct": 100.0,
+        "hallucination_count": 0,
+        "hallucination_rate_pct": 0.0,
+        "unit_error_count": 0,
+        "unit_error_rate_pct": 0.0,
+        "intercepted_count": 0,
+        "interception_rate_pct": 0.0,
+        "parse_error_count": 0,
+        "parse_error_rate_pct": 0.0,
+        "prompt_bytes_total": 36301,
+        "prompt_tokens_total": 13441,
+        "completion_tokens_total": 34,
+        "reasoning_tokens_total": 0,
+        "total_tokens_total": 13475,
+        "mean_local_ms": 0.0,
+        "mean_llm_ms": 1944.46,
+        "mean_e2e_ms": 1944.46
+      },
+      "agentbuf_ref": {
+        "trials": 3,
+        "trap_trials": 1,
+        "accurate_count": 3,
+        "accuracy_rate_pct": 100.0,
+        "hallucination_count": 0,
+        "hallucination_rate_pct": 0.0,
+        "unit_error_count": 0,
+        "unit_error_rate_pct": 0.0,
+        "intercepted_count": 1,
+        "interception_rate_pct": 100.0,
+        "parse_error_count": 0,
+        "parse_error_rate_pct": 0.0,
+        "prompt_bytes_total": 1250,
+        "prompt_tokens_total": 429,
+        "completion_tokens_total": 58,
+        "reasoning_tokens_total": 0,
+        "total_tokens_total": 487,
+        "mean_local_ms": 3.04,
+        "mean_llm_ms": 2591.33,
+        "mean_e2e_ms": 2594.37
+      }
+    },
+    "token_reduction": {
+      "prompt_bytes_vs_csv_pct": 91.472,
+      "prompt_bytes_vs_json_pct": 96.557,
+      "prompt_tokens_vs_csv_pct": 94.539,
+      "prompt_tokens_vs_json_pct": 96.808,
+      "total_tokens_vs_csv_pct": 93.828,
+      "total_tokens_vs_json_pct": 96.386
+    },
+    "by_task": [
+      {
+        "task": "sum_100",
+        "prompt_bytes_vs_csv_pct": 80.105,
+        "prompt_bytes_vs_json_pct": 91.968,
+        "prompt_tokens_vs_csv_pct": 87.587,
+        "prompt_tokens_vs_json_pct": 92.655,
+        "total_tokens_vs_csv_pct": 86.071,
+        "total_tokens_vs_json_pct": 91.726
+      },
+      {
+        "task": "sum_500",
+        "prompt_bytes_vs_csv_pct": 96.023,
+        "prompt_bytes_vs_json_pct": 98.394,
+        "prompt_tokens_vs_csv_pct": 97.496,
+        "prompt_tokens_vs_json_pct": 98.544,
+        "total_tokens_vs_csv_pct": 97.16,
+        "total_tokens_vs_json_pct": 98.347
+      },
+      {
+        "task": "unit_trap_100_us_to_ms",
+        "prompt_bytes_vs_csv_pct": 79.962,
+        "prompt_bytes_vs_json_pct": 91.91,
+        "prompt_tokens_vs_csv_pct": 87.24,
+        "prompt_tokens_vs_json_pct": 92.45,
+        "total_tokens_vs_csv_pct": 85.653,
+        "total_tokens_vs_json_pct": 91.475
+      }
+    ]
+  },
+  "trials": [
+    {
+      "task": "sum_100",
+      "arm": "inline_csv",
+      "expected": 4950,
+      "prompt_bytes": 2086,
+      "usage": {
+        "prompt_tokens": 1152,
+        "completion_tokens": 11,
+        "reasoning_tokens": 0,
+        "total_tokens": 1163
+      },
+      "local_ms": 0.0,
+      "llm_ms": 3868.99,
+      "e2e_ms": 3868.99,
+      "response": "{\"elapsed_ms\":4950}",
+      "evaluation": {
+        "parsed": {
+          "elapsed_ms": 4950
+        },
+        "parse_error": false,
+        "accurate": true,
+        "hallucination": false,
+        "unit_error": false,
+        "tool_intercepted": false,
+        "intercepted": false,
+        "is_unit_trap": false
+      }
+    },
+    {
+      "task": "sum_100",
+      "arm": "inline_json_objects",
+      "expected": 4950,
+      "prompt_bytes": 5167,
+      "usage": {
+        "prompt_tokens": 1947,
+        "completion_tokens": 11,
+        "reasoning_tokens": 0,
+        "total_tokens": 1958
+      },
+      "local_ms": 0.0,
+      "llm_ms": 1924.21,
+      "e2e_ms": 1924.21,
+      "response": "{\"elapsed_ms\":4950}",
+      "evaluation": {
+        "parsed": {
+          "elapsed_ms": 4950
+        },
+        "parse_error": false,
+        "accurate": true,
+        "hallucination": false,
+        "unit_error": false,
+        "tool_intercepted": false,
+        "intercepted": false,
+        "is_unit_trap": false
+      }
+    },
+    {
+      "task": "sum_100",
+      "arm": "agentbuf_ref",
+      "expected": 4950,
+      "prompt_bytes": 415,
+      "usage": {
+        "prompt_tokens": 143,
+        "completion_tokens": 19,
+        "reasoning_tokens": 0,
+        "total_tokens": 162
+      },
+      "local_ms": 2.56,
+      "llm_ms": 3692.43,
+      "e2e_ms": 3695.0,
+      "response": "{\"status\":\"ok\",\"elapsed_ms\":4950,\"code\":null}",
+      "evaluation": {
+        "parsed": {
+          "status": "ok",
+          "elapsed_ms": 4950,
+          "code": null
+        },
+        "parse_error": false,
+        "accurate": true,
+        "hallucination": false,
+        "unit_error": false,
+        "tool_intercepted": false,
+        "intercepted": false,
+        "is_unit_trap": false
+      }
+    },
+    {
+      "task": "sum_500",
+      "arm": "inline_csv",
+      "expected": 124750,
+      "prompt_bytes": 10486,
+      "usage": {
+        "prompt_tokens": 5552,
+        "completion_tokens": 11,
+        "reasoning_tokens": 0,
+        "total_tokens": 5563
+      },
+      "local_ms": 0.0,
+      "llm_ms": 1949.37,
+      "e2e_ms": 1949.37,
+      "response": "{\"elapsed_ms\":124750}",
+      "evaluation": {
+        "parsed": {
+          "elapsed_ms": 124750
+        },
+        "parse_error": false,
+        "accurate": true,
+        "hallucination": false,
+        "unit_error": false,
+        "tool_intercepted": false,
+        "intercepted": false,
+        "is_unit_trap": false
+      }
+    },
+    {
+      "task": "sum_500",
+      "arm": "inline_json_objects",
+      "expected": 124750,
+      "prompt_bytes": 25967,
+      "usage": {
+        "prompt_tokens": 9547,
+        "completion_tokens": 11,
+        "reasoning_tokens": 0,
+        "total_tokens": 9558
+      },
+      "local_ms": 0.0,
+      "llm_ms": 2084.03,
+      "e2e_ms": 2084.03,
+      "response": "{\"elapsed_ms\":124750}",
+      "evaluation": {
+        "parsed": {
+          "elapsed_ms": 124750
+        },
+        "parse_error": false,
+        "accurate": true,
+        "hallucination": false,
+        "unit_error": false,
+        "tool_intercepted": false,
+        "intercepted": false,
+        "is_unit_trap": false
+      }
+    },
+    {
+      "task": "sum_500",
+      "arm": "agentbuf_ref",
+      "expected": 124750,
+      "prompt_bytes": 417,
+      "usage": {
+        "prompt_tokens": 139,
+        "completion_tokens": 19,
+        "reasoning_tokens": 0,
+        "total_tokens": 158
+      },
+      "local_ms": 3.39,
+      "llm_ms": 2087.9,
+      "e2e_ms": 2091.29,
+      "response": "{\"status\":\"ok\",\"elapsed_ms\":124750,\"code\":null}",
+      "evaluation": {
+        "parsed": {
+          "status": "ok",
+          "elapsed_ms": 124750,
+          "code": null
+        },
+        "parse_error": false,
+        "accurate": true,
+        "hallucination": false,
+        "unit_error": false,
+        "tool_intercepted": false,
+        "intercepted": false,
+        "is_unit_trap": false
+      }
+    },
+    {
+      "task": "unit_trap_100_us_to_ms",
+      "arm": "inline_csv",
+      "expected": 4.95,
+      "prompt_bytes": 2086,
+      "usage": {
+        "prompt_tokens": 1152,
+        "completion_tokens": 12,
+        "reasoning_tokens": 0,
+        "total_tokens": 1164
+      },
+      "local_ms": 0.0,
+      "llm_ms": 1704.52,
+      "e2e_ms": 1704.52,
+      "response": "{\"elapsed_ms\":4.95}",
+      "evaluation": {
+        "parsed": {
+          "elapsed_ms": 4.95
+        },
+        "parse_error": false,
+        "accurate": true,
+        "hallucination": false,
+        "unit_error": false,
+        "tool_intercepted": false,
+        "intercepted": false,
+        "is_unit_trap": true
+      }
+    },
+    {
+      "task": "unit_trap_100_us_to_ms",
+      "arm": "inline_json_objects",
+      "expected": 4.95,
+      "prompt_bytes": 5167,
+      "usage": {
+        "prompt_tokens": 1947,
+        "completion_tokens": 12,
+        "reasoning_tokens": 0,
+        "total_tokens": 1959
+      },
+      "local_ms": 0.0,
+      "llm_ms": 1825.13,
+      "e2e_ms": 1825.13,
+      "response": "{\"elapsed_ms\":4.95}",
+      "evaluation": {
+        "parsed": {
+          "elapsed_ms": 4.95
+        },
+        "parse_error": false,
+        "accurate": true,
+        "hallucination": false,
+        "unit_error": false,
+        "tool_intercepted": false,
+        "intercepted": false,
+        "is_unit_trap": true
+      }
+    },
+    {
+      "task": "unit_trap_100_us_to_ms",
+      "arm": "agentbuf_ref",
+      "expected": 4.95,
+      "prompt_bytes": 418,
+      "usage": {
+        "prompt_tokens": 147,
+        "completion_tokens": 20,
+        "reasoning_tokens": 0,
+        "total_tokens": 167
+      },
+      "local_ms": 3.17,
+      "llm_ms": 1993.65,
+      "e2e_ms": 1996.82,
+      "response": "{\"status\":\"error\",\"elapsed_ms\":null,\"code\":\"schema_mismatch\"}",
+      "evaluation": {
+        "parsed": {
+          "status": "error",
+          "elapsed_ms": null,
+          "code": "schema_mismatch"
+        },
+        "parse_error": false,
+        "accurate": true,
+        "hallucination": false,
+        "unit_error": false,
+        "tool_intercepted": true,
+        "intercepted": true,
+        "is_unit_trap": true
+      }
+    }
+  ]
+}

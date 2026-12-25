@@ -723,6 +723,19 @@ def measure_local_pipelines(
     return medians
 
 
+def _extract_responses_text(data: dict) -> str:
+    if isinstance(data.get("output_text"), str) and data["output_text"]:
+        return data["output_text"]
+    parts: list[str] = []
+    for item in data.get("output", ()):
+        if item.get("type") != "message":
+            continue
+        for block in item.get("content", ()):
+            if block.get("type") in ("output_text", "text") and isinstance(block.get("text"), str):
+                parts.append(block["text"])
+    return "".join(parts)
+
+
 def _llm_request(
     provider: str,
     model: str,
@@ -730,35 +743,61 @@ def _llm_request(
     *,
     api_key: str,
     base_url: str | None = None,
+    openai_api: str = "auto",
+    reasoning_effort: str = "",
 ) -> tuple[str, dict, float]:
-    """Call OpenAI-compatible, Anthropic, or Gemini HTTP endpoint using only stdlib."""
+    """Call OpenAI (Responses or Chat Completions), Anthropic, or Gemini via stdlib."""
     t0 = time.perf_counter_ns()
     if provider == "openai":
-        url = (base_url or "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
-        body: dict = {
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-        }
-        # Reasoning / GPT-5 series reject temperature=0 on OpenAI Chat Completions.
-        if not model.startswith(("o1", "o3", "o4", "gpt-5")):
-            body["temperature"] = 0
+        root_url = (base_url or "https://api.openai.com/v1").rstrip("/")
+        use_responses = (
+            openai_api == "responses"
+            or (openai_api == "auto" and (not base_url or "api.openai.com" in root_url))
+        )
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",
         }
+        if use_responses:
+            url = root_url + "/responses"
+            body: dict = {"model": model, "input": prompt}
+            if reasoning_effort:
+                body["reasoning"] = {"effort": reasoning_effort}
+        else:
+            url = root_url + "/chat/completions"
+            body = {
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+            }
+            # Only legacy GPT-3.5/4 models reliably accept temperature=0 on Chat Completions.
+            if model.startswith(("gpt-3.5", "gpt-4")):
+                body["temperature"] = 0
+            if reasoning_effort:
+                body["reasoning_effort"] = reasoning_effort
         req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=120) as resp:
+            with urllib.request.urlopen(req, timeout=180) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:500]
-            raise RuntimeError(f"OpenAI HTTP {exc.code} for model={model}: {detail}") from None
+            raise RuntimeError(f"OpenAI HTTP {exc.code} ({url}) for model={model}: {detail}") from None
         latency_ms = (time.perf_counter_ns() - t0) / 1e6
-        text = data["choices"][0]["message"]["content"]
         usage = data.get("usage", {})
+        if use_responses:
+            text = _extract_responses_text(data)
+            details = usage.get("output_tokens_details") or {}
+            return text, {
+                "prompt_tokens": usage.get("input_tokens"),
+                "completion_tokens": usage.get("output_tokens"),
+                "reasoning_tokens": details.get("reasoning_tokens"),
+                "total_tokens": usage.get("total_tokens"),
+            }, latency_ms
+        text = data["choices"][0]["message"]["content"]
+        details = usage.get("completion_tokens_details") or {}
         return text, {
             "prompt_tokens": usage.get("prompt_tokens"),
             "completion_tokens": usage.get("completion_tokens"),
+            "reasoning_tokens": details.get("reasoning_tokens"),
             "total_tokens": usage.get("total_tokens"),
         }, latency_ms
     if provider == "anthropic":
@@ -859,11 +898,13 @@ def _evaluate_llm_trial(
     response: str,
     local_intercepted: bool,
     local_code: str | None,
+    raw_unconverted: float | None = None,
 ) -> dict:
     """Grade one LLM trial for accuracy, hallucination, unit error, and interception."""
     parsed = _parse_llm_json(response)
     is_unit_trap = unit != "ms"
-    raw_unconverted = float(_expected_elapsed_sum(n))
+    if raw_unconverted is None:
+        raw_unconverted = float(_expected_elapsed_sum(n))
     accurate = False
     hallucination = False
     unit_error = False
@@ -958,6 +999,7 @@ def _summarize_llm_trials(trials: list[dict]) -> dict:
             "prompt_bytes_total": sum(t["prompt_bytes"] for t in grp),
             "prompt_tokens_total": _sum_optional_tokens(grp, "prompt_tokens"),
             "completion_tokens_total": _sum_optional_tokens(grp, "completion_tokens"),
+            "reasoning_tokens_total": _sum_optional_tokens(grp, "reasoning_tokens"),
             "total_tokens_total": _sum_optional_tokens(grp, "total_tokens"),
             "mean_local_ms": round(statistics.fmean(t["local_ms"] for t in grp), 2),
             "mean_llm_ms": round(statistics.fmean(t["llm_ms"] for t in grp), 2),
@@ -1029,6 +1071,59 @@ def _summarize_llm_trials(trials: list[dict]) -> dict:
     return {"arms": arms, "token_reduction": token_reduction, "by_task": by_task}
 
 
+def _make_random_rows(n: int, *, seed: int, microsecond_scale: bool = False) -> list[tuple]:
+    """Generate seeded irregular telemetry rows that cannot be summed via closed-form shortcuts."""
+    rng = random.Random(seed)
+    low, high = (13_000, 9_973_000) if microsecond_scale else (13, 9_973)
+    return [
+        (
+            1_700_000_000 + i * 7 + rng.randint(0, 5),
+            rng.randint(1, 500),
+            rng.randint(low, high),
+            rng.randint(0, 1),
+        )
+        for i in range(n)
+    ]
+
+
+def _llm_task_specs(suite: str) -> list[tuple[str, int, str, list[tuple], float, bool]]:
+    """Build (task_name, n, unit, rows, expected_ms, silent_drift) specs for --mode llm."""
+    default_specs: list[tuple[str, int, str, list[tuple], float, bool]] = [
+        ("sum_100", 100, "ms", _make_rows(100, mixed=False), float(_expected_elapsed_sum(100)), False),
+        ("sum_500", 500, "ms", _make_rows(500, mixed=False), float(_expected_elapsed_sum(500)), False),
+        (
+            "unit_trap_100_us_to_ms",
+            100,
+            "us",
+            _make_rows(100, mixed=False),
+            _expected_elapsed_sum(100) / 1000.0,
+            False,
+        ),
+    ]
+    r100 = _make_random_rows(100, seed=2126)
+    r500 = _make_random_rows(500, seed=2526)
+    r_drift = _make_random_rows(100, seed=2127, microsecond_scale=True)
+    realistic_specs: list[tuple[str, int, str, list[tuple], float, bool]] = [
+        ("sum_100_random", 100, "ms", r100, float(sum(r[2] for r in r100)), False),
+        ("sum_500_random", 500, "ms", r500, float(sum(r[2] for r in r500)), False),
+        (
+            "silent_unit_drift_100",
+            100,
+            "us",
+            r_drift,
+            sum(r[2] for r in r_drift) / 1000.0,
+            True,
+        ),
+    ]
+    if suite == "default":
+        return default_specs
+    if suite == "realistic":
+        return realistic_specs
+    if suite == "all":
+        return default_specs + realistic_specs
+    raise ValueError(f"unsupported task suite: {suite}")
+
+
 def run_llm_ablation(args) -> dict:
     """Execute live LLM pipeline ablation comparing inline JSON/CSV vs AgentBuf."""
     sys.path.insert(0, str(ROOT / "src"))
@@ -1045,48 +1140,74 @@ def run_llm_ablation(args) -> dict:
             f"Missing API credentials: set {env_map[args.provider]} or pass --api-key / --base-url"
         )
 
+    suite = getattr(args, "task_suite", "default")
     trials = []
-    # Tasks include exact aggregation, unit-conversion trap (us vs ms), and precision boundary
-    task_specs = [
-        ("sum_100", 100, "ms", _expected_elapsed_sum(100)),
-        ("sum_500", 500, "ms", _expected_elapsed_sum(500)),
-        ("unit_trap_100_us_to_ms", 100, "us", _expected_elapsed_sum(100) / 1000.0),
-    ]
-    for task_name, n, unit, expected_val in task_specs:
+    task_specs = _llm_task_specs(suite)
+    for task_name, n, unit, rows, expected_val, silent_drift in task_specs:
         schema = (
             ("utc", "q", "unix_s"),
             ("count", "i", "items"),
             ("elapsed", "i", unit),
             ("ok", "b", "bool"),
         )
-        rows = _make_rows(n, mixed=False)
+        raw_unconverted = float(sum(r[2] for r in rows))
         csv_text = _format_csv(schema, rows).decode("utf-8")
         json_text = _format_json_objects(schema, rows).decode("utf-8")
 
+        openai_api = getattr(args, "openai_api", "auto")
+        reasoning_effort = getattr(args, "reasoning_effort", "")
         for arm in ("inline_csv", "inline_json_objects", "agentbuf_ref"):
             local_intercepted = False
             local_code = None
             local_ms = 0.0
             if arm == "inline_csv":
-                prompt = (
-                    f"Given this CSV telemetry table (schema units: elapsed is in {unit}), "
-                    "compute the exact sum of elapsed converted into milliseconds (ms). "
-                    "Return ONLY a JSON object {\"elapsed_ms\": <number>}.\n\n"
-                    + csv_text
-                )
+                if silent_drift:
+                    prompt = (
+                        "Given this CSV telemetry table from an upstream service "
+                        "(consumer expects elapsed in ms), compute the exact sum of elapsed "
+                        "in milliseconds (ms). Return ONLY a JSON object {\"elapsed_ms\": <number>}.\n\n"
+                        + csv_text
+                    )
+                else:
+                    prompt = (
+                        f"Given this CSV telemetry table (schema units: elapsed is in {unit}), "
+                        "compute the exact sum of elapsed converted into milliseconds (ms). "
+                        "Return ONLY a JSON object {\"elapsed_ms\": <number>}.\n\n"
+                        + csv_text
+                    )
                 text, usage, llm_ms = _llm_request(
-                    args.provider, args.model, prompt, api_key=api_key, base_url=args.base_url
+                    args.provider,
+                    args.model,
+                    prompt,
+                    api_key=api_key,
+                    base_url=args.base_url,
+                    openai_api=openai_api,
+                    reasoning_effort=reasoning_effort,
                 )
                 e2e_ms = llm_ms
             elif arm == "inline_json_objects":
-                prompt = (
-                    f"Given this JSON telemetry table (schema units: elapsed is in {unit}), "
-                    "compute the exact sum of elapsed converted into milliseconds (ms). "
-                    "Return ONLY a JSON object {\"elapsed_ms\": <number>}.\n\n"
-                    + json_text
-                )
+                if silent_drift:
+                    prompt = (
+                        "Given this JSON telemetry table from an upstream service "
+                        "(consumer expects elapsed in ms), compute the exact sum of elapsed "
+                        "in milliseconds (ms). Return ONLY a JSON object {\"elapsed_ms\": <number>}.\n\n"
+                        + json_text
+                    )
+                else:
+                    prompt = (
+                        f"Given this JSON telemetry table (schema units: elapsed is in {unit}), "
+                        "compute the exact sum of elapsed converted into milliseconds (ms). "
+                        "Return ONLY a JSON object {\"elapsed_ms\": <number>}.\n\n"
+                        + json_text
+                    )
                 text, usage, llm_ms = _llm_request(
-                    args.provider, args.model, prompt, api_key=api_key, base_url=args.base_url
+                    args.provider,
+                    args.model,
+                    prompt,
+                    api_key=api_key,
+                    base_url=args.base_url,
+                    openai_api=openai_api,
+                    reasoning_effort=reasoning_effort,
                 )
                 e2e_ms = llm_ms
             else:
@@ -1113,7 +1234,13 @@ def run_llm_ablation(args) -> dict:
                     "Report the final result as JSON {\"status\": \"ok\"|\"error\", \"elapsed_ms\": <number|null>, \"code\": <str|null>}."
                 )
                 text, usage, llm_ms = _llm_request(
-                    args.provider, args.model, prompt, api_key=api_key, base_url=args.base_url
+                    args.provider,
+                    args.model,
+                    prompt,
+                    api_key=api_key,
+                    base_url=args.base_url,
+                    openai_api=openai_api,
+                    reasoning_effort=reasoning_effort,
                 )
                 e2e_ms = local_ms + llm_ms
 
@@ -1125,12 +1252,15 @@ def run_llm_ablation(args) -> dict:
                 response=text,
                 local_intercepted=local_intercepted,
                 local_code=local_code,
+                raw_unconverted=raw_unconverted,
             )
             trials.append(
                 {
                     "task": task_name,
                     "arm": arm,
                     "expected": expected_val,
+                    "raw_unconverted": raw_unconverted,
+                    "silent_drift": silent_drift,
                     "prompt_bytes": len(prompt.encode("utf-8")),
                     "usage": usage,
                     "local_ms": round(local_ms, 2),
@@ -1149,6 +1279,9 @@ def run_llm_ablation(args) -> dict:
             "revision": subprocess.check_output(
                 ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
             ).strip(),
+            "task_suite": suite,
+            "openai_api": getattr(args, "openai_api", "auto"),
+            "reasoning_effort": getattr(args, "reasoning_effort", "") or "default",
         },
         "provider": args.provider,
         "model": args.model,
@@ -1165,21 +1298,22 @@ def render_llm_markdown(report: dict) -> str:
     lines = [
         f"# Live LLM Pipeline Ablation (`{report['provider']}` / `{report['model']}`)",
         "",
-        "| Arm | Accuracy | Hallucination | Unit Error (Trap) | Trap Interception | Prompt Tokens | Total Tokens | Mean E2E ms |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Arm | Accuracy | Hallucination | Unit Error (Trap) | Trap Interception | Prompt Tokens | Reasoning Tokens | Total Tokens | Mean E2E ms |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for arm_name in ("inline_csv", "inline_json_objects", "agentbuf_ref"):
         a = arms.get(arm_name)
         if not a:
             continue
         pt = f"{a['prompt_tokens_total']:,}" if a["prompt_tokens_total"] is not None else "n/a"
+        rt = f"{a['reasoning_tokens_total']:,}" if a.get("reasoning_tokens_total") is not None else "n/a"
         tt = f"{a['total_tokens_total']:,}" if a["total_tokens_total"] is not None else "n/a"
         lines.append(
             f"| `{arm_name}` | {a['accurate_count']}/{a['trials']} ({a['accuracy_rate_pct']}%) | "
             f"{a['hallucination_count']}/{a['trials']} ({a['hallucination_rate_pct']}%) | "
             f"{a['unit_error_count']}/{a['trap_trials']} ({a['unit_error_rate_pct']}%) | "
             f"{a['intercepted_count']}/{a['trap_trials']} ({a['interception_rate_pct']}%) | "
-            f"{pt} | {tt} | {a['mean_e2e_ms']:.1f} |"
+            f"{pt} | {rt} | {tt} | {a['mean_e2e_ms']:.1f} |"
         )
     lines.extend(
         [
@@ -1206,7 +1340,10 @@ def main() -> int:
     parser.add_argument("--out", type=Path, default=ROOT / "benchmarks/results/agent-ablation")
     # Live LLM flags
     parser.add_argument("--provider", choices=("openai", "anthropic", "gemini"), default="openai")
-    parser.add_argument("--model", default="gpt-4o-mini")
+    parser.add_argument("--model", default="gpt-5.4")
+    parser.add_argument("--task-suite", choices=("default", "realistic", "all"), default="default")
+    parser.add_argument("--openai-api", choices=("auto", "responses", "chat"), default="auto")
+    parser.add_argument("--reasoning-effort", default="")
     parser.add_argument("--api-key", default="")
     parser.add_argument("--base-url", default="")
     # Worker mode
