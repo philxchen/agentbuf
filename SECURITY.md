@@ -27,6 +27,33 @@ AgentBuf is designed as a **fail-closed** boundary for passing fixed-width numer
 - **Immutability while mapped**: Files larger than 1 MiB are opened via read-only `mmap`. Callers must not truncate or overwrite published files in place while any reader holds an open `Batch` (concurrent external truncation of a mapped file can trigger OS signals such as `SIGBUS`).
 - **Retention cleanup**: `publish` never deletes files automatically; callers control retention explicitly via session-scoped temporary directories or `prune()` (which uses pinned `dir_fd` `os.unlink` only, never truncating in place so active read-only `mmap` handles stay `SIGBUS`-free, and never deleting non-`AGBUF001` files or live `.agentbuf-*` temporary files).
 
+## Release Integrity and Supply-Chain Verification
+
+Both `agentbuf` and `agentbuf-native` are built and published in GitHub Actions without long-lived PyPI API tokens:
+
+- **Keyless OIDC Trusted Publishing**: `agentbuf` (`pypi` environment) and `agentbuf-native` (`pypi-native` environment) publish from isolated GitHub environments restricted to `v*` tags with manual maintainer approval.
+- **Cryptographic Provenance**: PyPI distributions include **PEP 740 Sigstore Digital Attestations**; GitHub release workflows generate **SLSA Build Provenance** (`actions/attest-build-provenance`) covering all wheels, source archives, and `SHA256SUMS`.
+- **Immutability and Signed History**: Commits on `main` and `v*` release tags require cryptographic signatures under repository rulesets, and GitHub Releases are immutable once published.
+- **Runtime Egress Monitoring**: Release and security-analysis workflows run under `step-security/harden-runner` network egress auditing.
+
+### Verifying Downloaded Distributions
+
+```sh
+# Verify PyPI PEP 740 Sigstore provenance directly against PyPI
+uvx pypi-attestations verify pypi \
+  --repository https://github.com/philxchen/agentbuf \
+  pypi:agentbuf-0.2.0-py3-none-any.whl
+
+# Verify GitHub SLSA Build Provenance
+gh attestation verify agentbuf-*.whl --repo philxchen/agentbuf
+
+# Verify SHA-256 checksums against a release's SHA256SUMS asset
+sha256sum -c SHA256SUMS
+
+# Verify the signed Git tag
+git tag -v v0.2.0
+```
+
 ## Reporting a Vulnerability
 
 Please **do not** report security vulnerabilities through public GitHub issues.

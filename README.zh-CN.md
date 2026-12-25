@@ -6,8 +6,10 @@
 
 **在 Python 工具与 AI Agent 之间传递 222 字节 JSON 引用，而不是 50 MB 原始数组。**
 
+[![PyPI](https://img.shields.io/pypi/v/agentbuf?color=3776AB&logo=pypi&logoColor=white)](https://pypi.org/project/agentbuf/)
 [![CI](https://github.com/philxchen/agentbuf/actions/workflows/ci.yml/badge.svg)](https://github.com/philxchen/agentbuf/actions/workflows/ci.yml)
 [![Linux Benchmarks](https://github.com/philxchen/agentbuf/actions/workflows/benchmark.yml/badge.svg)](https://github.com/philxchen/agentbuf/actions/workflows/benchmark.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/philxchen/agentbuf/badge)](https://scorecard.dev/viewer/?uri=github.com/philxchen/agentbuf)
 [![Python 3.11-3.15](https://img.shields.io/badge/python-3.11--3.15-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![Zero Runtime Deps](https://img.shields.io/badge/dependencies-zero%20%28stdlib%29-00B8E6)](pyproject.toml)
 [![Protocol AGBUF001 v1](https://img.shields.io/badge/wire-AGBUF001%20v1-FF7A1A)](PROTOCOL.md)
@@ -260,6 +262,23 @@ PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
 | 消毒器与 C++23 Fuzz | [run_sanitizers.py](verification/run_sanitizers.py)、[fuzz_native.cpp](verification/fuzz_native.cpp) | 使用 `-fsanitize=address,undefined` 编译测试 `_native.cpp`，并对共享生产头文件 [`_kernels.hpp`](native/src/agentbuf_native/_kernels.hpp) 执行模糊测试 |
 
 Z3 证明针对协议数学与状态机模型，而非 CPython 或机器码的全程序证明；OS 内核/POSIX 文件系统语义、CPU 浮点硬件、CPython 运行时与标准库、带外发送方鉴权及 `Batch` 打开期间的外部并发写文件位于验证边界之外。复现命令见 [verification/README.zh-CN.md](verification/README.zh-CN.md)。
+
+### 供应链与发布包验签
+
+正式版本由带 SSH 签名的 `v*` 标签触发，通过无长期密钥的 OIDC Trusted Publishing（`pypi` 与 `pypi-native` 独立审批环境）发布至 PyPI，附带 PyPI PEP 740 Sigstore 透明日志证明、GitHub SLSA Build Provenance 证明及不可变 GitHub Release。可在本地独立核验下载的 `.whl` / `.tar.gz`：
+
+```sh
+# 1) 直接在线验证 PyPI PEP 740 Sigstore 来源证明
+uvx pypi-attestations verify pypi --repository https://github.com/philxchen/agentbuf pypi:agentbuf-0.2.0-py3-none-any.whl
+
+# 2) 验证 GitHub SLSA Build Provenance（适用于附带制品与 SHA256SUMS 的版本）
+gh attestation verify agentbuf-*.whl --repo philxchen/agentbuf
+
+# 3) 验证 Git 仓库中的 SSH 签名发布标签
+git tag -v v0.2.0
+```
+
+完整威胁模型与验证说明见 [SECURITY.md](SECURITY.md)。
 
 ## 常见问题（FAQ）
 
