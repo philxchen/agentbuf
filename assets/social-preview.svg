@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="AgentBuf: Pass a reference, not the table">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0B1220"/>
+      <stop offset="0%" stop-color="#09101D"/>
       <stop offset="55%" stop-color="#0F172A"/>
       <stop offset="100%" stop-color="#111C33"/>
     </linearGradient>
@@ -10,30 +10,30 @@
       <stop offset="100%" stop-color="#FF7A1A"/>
     </linearGradient>
     <radialGradient id="cyanGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#00B8E6" stop-opacity="0.14"/>
+      <stop offset="0%" stop-color="#00B8E6" stop-opacity="0.16"/>
       <stop offset="100%" stop-color="#00B8E6" stop-opacity="0"/>
     </radialGradient>
     <radialGradient id="orangeGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#FF7A1A" stop-opacity="0.12"/>
+      <stop offset="0%" stop-color="#FF7A1A" stop-opacity="0.14"/>
       <stop offset="100%" stop-color="#FF7A1A" stop-opacity="0"/>
     </radialGradient>
-    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
-      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1E293B" stroke-width="1" opacity="0.45"/>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M 48 0 L 0 0 0 48" fill="none" stroke="#1E293B" stroke-width="1" opacity="0.45"/>
     </pattern>
   </defs>
 
-  <!-- Canvas background -->
+  <!-- Crisp dark canvas + subtle technical grid -->
   <rect width="1280" height="640" fill="url(#bg)"/>
   <rect width="1280" height="640" fill="url(#grid)"/>
-  <rect x="0" y="0" width="1280" height="6" fill="url(#accentBar)"/>
+  <rect x="0" y="0" width="1280" height="8" fill="url(#accentBar)"/>
 
-  <!-- Smooth radial corner glows -->
-  <circle cx="170" cy="140" r="280" fill="url(#cyanGlow)"/>
-  <circle cx="1110" cy="510" r="300" fill="url(#orangeGlow)"/>
+  <!-- Ambient corner glows -->
+  <circle cx="190" cy="150" r="300" fill="url(#cyanGlow)"/>
+  <circle cx="1090" cy="500" r="320" fill="url(#orangeGlow)"/>
 
-  <!-- Left Column: Brand + Value Proposition -->
-  <!-- Embedded AgentBuf Logo (scaled from 256x256 to 96x96) -->
-  <g transform="translate(68, 74) scale(0.375)">
+  <!-- LEFT COLUMN: High-contrast billboard typography -->
+  <!-- Logo (scaled cleanly to 108x108) -->
+  <g transform="translate(64, 74) scale(0.422)">
     <polygon points="128,8 232,68 232,188 128,248 24,188 24,68" fill="#0F172A" stroke="#334155" stroke-width="4"/>
     <g stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none">
       <path d="M128 20 L34 74 V182 L50 191 M92 56 L48 82 V124" stroke="#00B8E6"/>
@@ -58,87 +58,59 @@
     </g>
   </g>
 
-  <text x="186" y="138" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="54" font-weight="800" fill="#F8FAFC" letter-spacing="-0.8">AgentBuf</text>
-  <rect x="448" y="102" width="116" height="32" rx="16" fill="#1E293B" stroke="#334155" stroke-width="1.2"/>
-  <text x="506" y="123" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="14" font-weight="700" fill="#38BDF8">AGBUF001</text>
+  <text x="196" y="148" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="64" font-weight="800" fill="#FFFFFF" letter-spacing="-1.2">AgentBuf</text>
 
-  <!-- Main Headline -->
-  <text x="72" y="244" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="44" font-weight="800" fill="#FFFFFF" letter-spacing="-0.6">Pass a reference,</text>
-  <text x="72" y="300" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="44" font-weight="800" fill="#38BDF8" letter-spacing="-0.6">not the table.</text>
+  <!-- Main 2-line punchline (huge, readable even at 320px thumbnail width) -->
+  <text x="68" y="274" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="56" font-weight="800" fill="#FFFFFF" letter-spacing="-1">Pass a reference,</text>
+  <text x="68" y="344" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="56" font-weight="800" fill="#38BDF8" letter-spacing="-1">not the table.</text>
 
-  <!-- Concise Description -->
-  <text x="72" y="362" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="20.5" fill="#CBD5E1">Keep large numeric tables out of agent prompts</text>
-  <text x="72" y="394" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="20.5" fill="#CBD5E1">and MCP messages. Verify schema, units, and</text>
-  <text x="72" y="426" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="20.5" fill="#CBD5E1">SHA-256 fail-closed before reading row 0.</text>
+  <!-- Crisp 2-line subtitle -->
+  <text x="68" y="416" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="24.5" font-weight="500" fill="#CBD5E1">Verified binary tables between local Python</text>
+  <text x="68" y="452" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="24.5" font-weight="500" fill="#CBD5E1">tools and MCP — out of the LLM prompt.</text>
 
-  <!-- Feature Pills (generous horizontal padding, zero hype) -->
-  <g font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="12.5" font-weight="600">
-    <rect x="72" y="476" width="234" height="36" rx="8" fill="#0C2A3E" stroke="#0284C7" stroke-width="1.2"/>
-    <text x="189" y="499" text-anchor="middle" fill="#7DD3FC">Python 3.11+ · Zero Deps</text>
+  <!-- 3 bold high-contrast badges -->
+  <g font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="18" font-weight="700">
+    <rect x="68" y="502" width="168" height="48" rx="10" fill="#0C2A3E" stroke="#38BDF8" stroke-width="1.6"/>
+    <text x="152" y="533" text-anchor="middle" fill="#E0F2FE">Python 3.11+</text>
 
-    <rect x="320" y="476" width="234" height="36" rx="8" fill="#0C2A3E" stroke="#0284C7" stroke-width="1.2"/>
-    <text x="437" y="499" text-anchor="middle" fill="#7DD3FC">Schema + Unit Contract</text>
+    <rect x="252" y="502" width="144" height="48" rx="10" fill="#0C2A3E" stroke="#38BDF8" stroke-width="1.6"/>
+    <text x="324" y="533" text-anchor="middle" fill="#E0F2FE">Zero Deps</text>
 
-    <rect x="72" y="526" width="222" height="36" rx="8" fill="#1E293B" stroke="#475569" stroke-width="1.2"/>
-    <text x="183" y="549" text-anchor="middle" fill="#E2E8F0">SHA-256 + Read-Only mmap</text>
-
-    <rect x="308" y="526" width="140" height="36" rx="8" fill="#1E293B" stroke="#475569" stroke-width="1.2"/>
-    <text x="378" y="549" text-anchor="middle" fill="#E2E8F0">Optional C++23</text>
-
-    <rect x="462" y="526" width="106" height="36" rx="8" fill="#1E293B" stroke="#475569" stroke-width="1.2"/>
-    <text x="515" y="549" text-anchor="middle" fill="#FDBA74">Apache-2.0</text>
+    <rect x="412" y="502" width="148" height="48" rx="10" fill="#1E293B" stroke="#64748B" stroke-width="1.6"/>
+    <text x="486" y="533" text-anchor="middle" fill="#FDBA74">Apache-2.0</text>
   </g>
 
-  <!-- Right Column: Architecture Card -->
-  <rect x="614" y="68" width="598" height="498" rx="16" fill="#0B1324" stroke="#334155" stroke-width="1.5"/>
+  <!-- RIGHT COLUMN: Bold 3-node architecture diagram with clean right-side binary bypass -->
+  <rect x="648" y="64" width="574" height="512" rx="20" fill="#0B1324" stroke="#334155" stroke-width="2"/>
 
-  <!-- Card Header -->
-  <text x="644" y="108" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="13.5" font-weight="700" fill="#94A3B8" letter-spacing="0.6">VERIFIED TOOL-TO-TOOL HANDOFF</text>
-  <line x1="644" y1="124" x2="1182" y2="124" stroke="#1E293B" stroke-width="1.2"/>
+  <!-- Node 1: Producer Tool -->
+  <rect x="680" y="96" width="442" height="106" rx="14" fill="#132238" stroke="#00B8E6" stroke-width="2"/>
+  <text x="708" y="138" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="25" font-weight="800" fill="#38BDF8">1. Producer Tool</text>
+  <text x="708" y="174" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="18" font-weight="600" fill="#E2E8F0">Writes AGBUF001 file (0o400)</text>
 
-  <!-- Box 1: Producer Tool -->
-  <rect x="644" y="146" width="242" height="94" rx="10" fill="#132238" stroke="#00B8E6" stroke-width="1.5"/>
-  <text x="662" y="176" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="14" font-weight="700" fill="#38BDF8">1. Producer Tool</text>
-  <text x="662" y="200" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="13.5" fill="#CBD5E1">publish(root, path, ...)</text>
-  <text x="662" y="223" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="11.5" fill="#94A3B8">0o400 · os.link · immutable</text>
+  <!-- Arrow 1 -> 2 with high-contrast orange pill -->
+  <line x1="772" y1="202" x2="772" y2="254" stroke="#FF7A1A" stroke-width="3.5"/>
+  <polygon points="772,264 763,248 781,248" fill="#FF7A1A"/>
+  <rect x="798" y="214" width="214" height="36" rx="18" fill="#2A1710" stroke="#FF7A1A" stroke-width="1.5"/>
+  <text x="905" y="238" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="16.5" font-weight="700" fill="#FDBA74">5-key JSON ref</text>
 
-  <!-- Box 2: Shared Binary File -->
-  <rect x="932" y="146" width="250" height="94" rx="10" fill="#172033" stroke="#475569" stroke-width="1.5"/>
-  <text x="950" y="176" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="14" font-weight="700" fill="#F8FAFC">AGBUF001 File</text>
-  <text x="950" y="200" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="12.5" fill="#CBD5E1">40 B header + rows</text>
-  <text x="950" y="223" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" fill="#94A3B8">Stays out of LLM prompt</text>
+  <!-- Node 2: Agent / MCP -->
+  <rect x="680" y="268" width="442" height="102" rx="14" fill="#151E32" stroke="#FF7A1A" stroke-width="2"/>
+  <text x="708" y="309" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="25" font-weight="800" fill="#FB923C">2. Agent / MCP</text>
+  <text x="708" y="344" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="19.5" font-weight="500" fill="#CBD5E1">Routes ref · never copies raw rows</text>
 
-  <!-- Arrow 1 -> 2 -->
-  <line x1="886" y1="193" x2="924" y2="193" stroke="#00B8E6" stroke-width="2.2"/>
-  <polygon points="930,193 920,187 920,199" fill="#00B8E6"/>
+  <!-- Arrow 2 -> 3 -->
+  <line x1="772" y1="370" x2="772" y2="422" stroke="#FF7A1A" stroke-width="3.5"/>
+  <polygon points="772,432 763,416 781,416" fill="#FF7A1A"/>
+  <text x="800" y="408" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="17" font-weight="700" fill="#94A3B8">open_verified()</text>
 
-  <!-- Box 3: Control Plane (JSON Reference) -->
-  <rect x="644" y="276" width="516" height="104" rx="10" fill="#111C2F" stroke="#FF7A1A" stroke-width="1.5"/>
-  <text x="662" y="304" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="12.5" font-weight="700" fill="#FB923C">2. Control Plane (Agent / MCP) · 5-key JSON Reference</text>
-  <text x="662" y="334" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="11.5" fill="#E2E8F0">{"version":1,"path":"runs/timing.bin","rows":100000,</text>
-  <text x="662" y="358" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="11.5" fill="#E2E8F0"> "schema":[["elapsed","i","ms"],...],"sha256":"..."}</text>
+  <!-- Direct binary bypass in right gutter (clear separation between text and dashed line) -->
+  <path d="M 1122 149 H 1188 V 490 H 1134" fill="none" stroke="#00B8E6" stroke-width="3.5" stroke-dasharray="8 6"/>
+  <polygon points="1124,490 1140,481 1140,499" fill="#00B8E6"/>
+  <text x="1156" y="319" text-anchor="middle" transform="rotate(90 1156 319)" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="14.5" font-weight="700" fill="#7DD3FC" letter-spacing="0.8">BINARY FILE (SHARED DISK)</text>
 
-  <!-- Arrow 1 -> 3 -->
-  <line x1="765" y1="240" x2="765" y2="268" stroke="#FF7A1A" stroke-width="2.2"/>
-  <polygon points="765,274 759,264 771,264" fill="#FF7A1A"/>
-
-  <!-- Box 4: Consumer Tool -->
-  <rect x="644" y="416" width="538" height="122" rx="10" fill="#132238" stroke="#00B8E6" stroke-width="1.5"/>
-  <text x="662" y="446" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="13" font-weight="700" fill="#38BDF8">3. Consumer · open_verified(root, ref, expected_schema)</text>
-  <text x="662" y="474" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="13.5" fill="#CBD5E1">Checks schema, declared units, O_NOFOLLOW, finite floats, SHA-256</text>
-
-  <!-- Fail-Closed Callout inside Box 4 -->
-  <rect x="662" y="492" width="502" height="30" rx="6" fill="#2A1710" stroke="#EA580C" stroke-width="1"/>
-  <text x="913" y="512" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="11.5" font-weight="700" fill="#FDBA74">Schema/unit drift or bad bytes -&gt; fail-closed before row 0</text>
-
-  <!-- Arrows into Box 4 -->
-  <line x1="765" y1="380" x2="765" y2="408" stroke="#FF7A1A" stroke-width="2.2"/>
-  <polygon points="765,414 759,404 771,404" fill="#FF7A1A"/>
-  <!-- Dashed data path from AGBUF001 File routed neatly down right gutter into Box 4 -->
-  <path d="M 1057 240 V 258 H 1184 V 398 H 1057 V 408" fill="none" stroke="#00B8E6" stroke-width="2" stroke-dasharray="5 4"/>
-  <polygon points="1057,414 1051,404 1063,404" fill="#00B8E6"/>
-
-  <!-- Footer -->
-  <text x="72" y="608" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="14.5" fill="#64748B">github.com/philxchen/agentbuf</text>
-  <text x="1212" y="608" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="14.5" fill="#64748B">uv pip install agentbuf</text>
+  <!-- Node 3: Consumer Tool -->
+  <rect x="680" y="436" width="442" height="108" rx="14" fill="#132238" stroke="#00B8E6" stroke-width="2"/>
+  <text x="708" y="478" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="25" font-weight="800" fill="#38BDF8">3. Consumer Tool</text>
+  <text x="708" y="514" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="18" font-weight="600" fill="#E2E8F0">Schema · Units · SHA-256 · mmap</text>
 </svg>
