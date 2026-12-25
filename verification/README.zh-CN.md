@@ -61,7 +61,7 @@ Hypothesis 随机生成合法和对抗 Schema（`1..256` 列、Unicode 标识符
 在仓库根目录使用 [uv](https://docs.astral.sh/uv/) 运行：
 
 ```sh
-# 1. Z3 形式化证明、8 组负向变异与模型到代码一致性核验
+# 1. Z3 形式化证明、10 组负向变异与模型到代码一致性核验
 uv run --script verification/formal_proofs.py --require-native
 
 # 2. Hypothesis 基于性质的差分测试与封闭错误码检验

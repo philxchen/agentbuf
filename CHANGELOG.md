@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Linux CI `mcp` benchmark job in `.github/workflows/benchmark.yml` and archived Azure Linux resident stdio MCP report (`benchmarks/reports/agbuf001-linux-mcp/`, Run `51618206358`, `415.47x` speedup at `100` rows, `2.14x` at `1M` rows) with `SHA256SUMS` audit tests in `benchmarks/test_mcp_handoff.py`.
+- OpenAI Responses API (`/v1/responses`), `--reasoning-effort`, `reasoning_tokens` tracking, and `--task-suite realistic` (seeded irregular telemetry + silent `ms` → `us` unit drift) in `benchmarks/agent_ablation.py`, plus archived live `gpt-6.2-sol` evaluation (`benchmarks/reports/agbuf001-llm-gpt62-sol/`) with `SHA256SUMS` audit tests in `benchmarks/test_ablations.py`.
+
+### Changed
+
+- Updated `SECURITY.md` supported versions table to `0.2.x`, synchronized `verification/README*.md` mutation counts, and added `durability.py`, `mcp_handoff.py`, and `--mode llm` reproduction commands to `benchmarks/README*.md`.
+
+### Fixed
+
+- Fixed `cibuildwheel` `{project}` test paths in `.github/workflows/release.yml` (`{project}/core-dist` and `{project}/tests` instead of `{project}/../`), enabling green cross-platform wheel builds and tests across `ubuntu-latest`, `ubuntu-24.04-arm`, and `macos-latest`.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added

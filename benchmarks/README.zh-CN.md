@@ -55,6 +55,10 @@ uv --no-cache run --no-project python -B benchmarks/audit_handoff.py benchmarks/
 
 PYTHONPATH=src uv --no-cache run --no-project --python 3.14.3 python -B benchmarks/agent_ablation.py --mode offline --out benchmarks/results/agent-ablation
 uv --no-cache run --no-project --python 3.14.3 python -B benchmarks/micro_ablation.py --out benchmarks/results/micro-ablation
+PYTHONPATH=src uv --no-cache run --no-project --python 3.14.3 python -B benchmarks/durability.py --dispatch auto --out benchmarks/results/durability
+PYTHONPATH=src uv --no-cache run --no-project --python 3.14.3 python -B benchmarks/mcp_handoff.py --no-sync --out benchmarks/results/mcp-handoff
+# 实时 OpenAI Responses API 闭环评测（需在环境变量中配置 OPENAI_API_KEY）：
+PYTHONPATH=src uv --no-cache run --no-project --python 3.14.3 python -B benchmarks/agent_ablation.py --mode llm --provider openai --model gpt-6.2-sol --task-suite realistic --out benchmarks/results/llm-realistic
 ```
 
 如需复现与 [agbuf001-cross-format](reports/agbuf001-cross-format/README.zh-CN.md) 一致的隔离安装包数据，先运行 `scripts/check_release.py` 构建纯标准库 wheel（可选再构建 `native/` wheel），安装到独立虚拟环境后不设 `PYTHONPATH` 直接使用该环境的 Python 运行 [binary.py](binary.py)、[handoff.py](handoff.py) 或 [release.py](release.py)。

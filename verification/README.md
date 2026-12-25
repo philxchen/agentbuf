@@ -61,7 +61,7 @@ The following remain trusted outside the verification boundary:
 Run from the repository root with [uv](https://docs.astral.sh/uv/):
 
 ```sh
-# 1. Z3 formal proofs, 8 negative mutations, and model-to-code conformance
+# 1. Z3 formal proofs, 10 negative mutations, and model-to-code conformance
 uv run --script verification/formal_proofs.py --require-native
 
 # 2. Hypothesis property-based and pure-vs-native differential tests
