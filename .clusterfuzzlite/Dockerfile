@@ -1,4 +1,4 @@
-FROM gcr.io/oss-fuzz-base/base-builder@sha256:18e953357501d89596715aac10518459dbedef53677a01ae183f8046d5a2e139
+FROM gcr.io/oss-fuzz-base/base-builder:v1@sha256:5c8097e05e14db2ed56754ef6e6f14131df453af715070a64478285dacd09948
 COPY . $SRC/agentbuf
 WORKDIR $SRC/agentbuf
 COPY .clusterfuzzlite/build.sh $SRC/build.sh
