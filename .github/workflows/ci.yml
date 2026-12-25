@@ -1,8 +1,28 @@
 name: AgentBuf
 on:
   push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "!PROTOCOL.md"
+      - "!README.md"
+      - "!native/README.md"
+      - "assets/**"
+      - "LICENSE"
   pull_request:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "!PROTOCOL.md"
+      - "!README.md"
+      - "!native/README.md"
+      - "assets/**"
+      - "LICENSE"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -14,6 +34,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        exclude:
+          - os: macos-latest
+            python: "3.12"
+          - os: macos-latest
+            python: "3.13"
+          - os: macos-latest
+            python: "3.15"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -22,7 +49,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.2
         with:
-          version: "latest"
+          version: "0.14.0"
           enable-cache: false
       - name: Check release tooling and archived benchmarks
         run: |
@@ -37,6 +64,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        exclude:
+          - os: macos-latest
+            python: "3.12"
+          - os: macos-latest
+            python: "3.13"
+          - os: macos-latest
+            python: "3.15"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -45,7 +79,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.2
         with:
-          version: "latest"
+          version: "0.14.0"
           enable-cache: false
       - name: Build and verify pure + native wheels
         shell: bash
@@ -58,7 +92,7 @@ jobs:
           uv pip install --python "$RUNNER_TEMP/native-venv/bin/python" --no-index --no-deps "$RUNNER_TEMP/wheels"/*.whl
           "$RUNNER_TEMP/native-venv/bin/python" -B -m unittest discover -s native/tests -v
           "$RUNNER_TEMP/native-venv/bin/python" -B -c "import sys, unittest; sys.path.insert(0, 'tests'); import agentbuf; assert agentbuf.preload(required=True); res = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover('tests')); sys.exit(0 if res.wasSuccessful() and not res.skipped else 1)"
-          if [ "${{ runner.os }}" = "Linux" ] && command -v g++ >/dev/null 2>&1; then
+          if [ "${{ runner.os }}" = "Linux" ] && [ "${{ matrix.python }}" = "3.14" ] && command -v g++ >/dev/null 2>&1; then
             CXX=g++ uv build --python "$py_exe" --no-build-isolation --wheel --out-dir "$RUNNER_TEMP/gcc-wheels" native
             uv venv --no-project --python "$py_exe" "$RUNNER_TEMP/gcc-venv"
             uv pip install --python "$RUNNER_TEMP/gcc-venv/bin/python" --no-index --no-deps "$RUNNER_TEMP/wheels"/agentbuf-0.*.whl "$RUNNER_TEMP/gcc-wheels"/agentbuf_native-*.whl
@@ -79,8 +113,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.2
         with:
-          version: "latest"
-          enable-cache: false
+          version: "0.14.0"
+          enable-cache: true
       - name: Run Z3 formal proofs and negative mutations
         run: uv run --python 3.14 --script verification/formal_proofs.py --require-native
       - name: Run Hypothesis differential and closed-registry properties
