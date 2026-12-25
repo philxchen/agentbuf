@@ -21,13 +21,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Harden Runner (egress audit)
-        uses: step-security/harden-runner@v2.24.1
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: false
@@ -50,7 +50,7 @@ jobs:
           uv run --no-project python -B scripts/check_release.py
           uv build --sdist --out-dir dist .
           ls -la dist/
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist-agentbuf
           path: dist/agentbuf-*
@@ -63,13 +63,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Harden Runner (egress audit)
-        uses: step-security/harden-runner@v2.24.1
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: false
@@ -85,7 +85,7 @@ jobs:
             "$RUNNER_TEMP/core-wheel"/agentbuf-*.whl dist-native/agentbuf_native-*.tar.gz
           "$RUNNER_TEMP/sdist-venv/bin/python" -IB -c "import agentbuf; assert agentbuf.preload(required=True)"
           ls -la dist-native/
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist-agentbuf-native-sdist
           path: dist-native/agentbuf_native-*.tar.gz
@@ -109,18 +109,18 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Harden Runner (egress audit)
-        uses: step-security/harden-runner@v2.24.1
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: dist-agentbuf
           path: core-dist
       - name: Build and test wheels with cibuildwheel
-        uses: pypa/cibuildwheel@v4.4.0
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         with:
           package-dir: native
           output-dir: wheelhouse
@@ -134,7 +134,7 @@ jobs:
           CIBW_BEFORE_TEST: "pip install --no-index --no-deps {project}/core-dist/agentbuf-*.whl"
           CIBW_TEST_COMMAND: >-
             python -B -c "import sys, unittest; sys.path.insert(0, '{project}/tests'); import agentbuf; assert agentbuf.preload(required=True); res = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.discover('{project}/tests')); sys.exit(0 if res.wasSuccessful() and not res.skipped else 1)"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist-agentbuf-native-wheels-${{ matrix.os }}
           path: wheelhouse/*.whl
@@ -152,10 +152,10 @@ jobs:
       attestations: write
     steps:
       - name: Harden Runner (egress audit)
-        uses: step-security/harden-runner@v2.24.1
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: dist-*
           path: release-assets
@@ -168,13 +168,13 @@ jobs:
           LC_ALL=C sha256sum *.whl *.tar.gz > SHA256SUMS
           cat SHA256SUMS
       - name: Attest SLSA Build Provenance
-        uses: actions/attest-build-provenance@v4.2.2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             release-assets/*.whl
             release-assets/*.tar.gz
             release-assets/SHA256SUMS
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-assets-bundle
           path: release-assets/
@@ -191,14 +191,14 @@ jobs:
       id-token: write
     steps:
       - name: Harden Runner (egress audit)
-        uses: step-security/harden-runner@v2.24.1
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: dist-agentbuf
           path: dist
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: dist
           skip-existing: true
@@ -213,15 +213,15 @@ jobs:
       id-token: write
     steps:
       - name: Harden Runner (egress audit)
-        uses: step-security/harden-runner@v2.24.1
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: dist-agentbuf-native-*
           path: dist-native
           merge-multiple: true
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: dist-native
           skip-existing: true
@@ -236,13 +236,13 @@ jobs:
       contents: write
     steps:
       - name: Harden Runner (egress audit)
-        uses: step-security/harden-runner@v2.24.1
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release-assets-bundle
           path: release-assets

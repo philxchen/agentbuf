@@ -25,10 +25,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: false
@@ -77,7 +77,7 @@ jobs:
           cd benchmarks/results/linux
           sha256sum first/*.json repeat/*.json stability.json stability.md > SHA256SUMS
           cat SHA256SUMS
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux-wheel-benchmark
           path: benchmarks/results/linux/
@@ -90,10 +90,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: false
@@ -178,7 +178,7 @@ jobs:
           cd benchmarks/results/linux-ablation
           (find . -maxdepth 3 -type f ! -name SHA256SUMS -exec sha256sum {} + | LC_ALL=C sort -k2) > SHA256SUMS
           cat SHA256SUMS
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux-ablation-benchmark
           path: benchmarks/results/linux-ablation/
@@ -191,10 +191,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: false
@@ -290,7 +290,7 @@ jobs:
           cd benchmarks/results/linux-cross-format
           (find . -maxdepth 3 -type f ! -name SHA256SUMS -exec sha256sum {} + | LC_ALL=C sort -k2) > SHA256SUMS
           cat SHA256SUMS
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux-cross-format-benchmark
           path: benchmarks/results/linux-cross-format/
@@ -303,10 +303,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: false
@@ -362,7 +362,7 @@ jobs:
           cd benchmarks/results/linux-durability
           (find . -maxdepth 3 -type f ! -name SHA256SUMS -exec sha256sum {} + | LC_ALL=C sort -k2) > SHA256SUMS
           cat SHA256SUMS
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux-durability-benchmark
           path: benchmarks/results/linux-durability/
@@ -375,10 +375,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: false
@@ -441,7 +441,7 @@ jobs:
           cd benchmarks/results/linux-mcp-handoff
           (find . -maxdepth 3 -type f ! -name SHA256SUMS -exec sha256sum {} + | LC_ALL=C sort -k2) > SHA256SUMS
           cat SHA256SUMS
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux-mcp-handoff-benchmark
           path: benchmarks/results/linux-mcp-handoff/
