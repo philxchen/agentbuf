@@ -1,5 +1,7 @@
-"""Smoke tests for benchmarks/mcp_handoff.py."""
+"""Smoke tests for benchmarks/mcp_handoff.py and audit tests for archived Linux MCP report."""
 
+import hashlib
+import json
 import os
 import sys
 import unittest
@@ -11,6 +13,8 @@ if str(HERE) not in sys.path:
 SRC = HERE.parent / "src"
 
 import mcp_handoff
+
+REPORT_DIR = HERE / "reports/agbuf001-linux-mcp"
 
 
 class MCPHandoffBenchmarkTests(unittest.TestCase):
@@ -41,6 +45,38 @@ class MCPHandoffBenchmarkTests(unittest.TestCase):
         self.assertGreater(row["resident_wall_ms"], 0)
         md = mcp_handoff.render_markdown(report)
         self.assertIn("Resident Stdio MCP Server vs Cold Subprocess Handoff", md)
+
+
+class Agbuf001LinuxMcpReportTests(unittest.TestCase):
+    def test_checksum_manifest(self):
+        manifest = (REPORT_DIR / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
+        files = sorted(
+            p.relative_to(REPORT_DIR).as_posix()
+            for p in REPORT_DIR.rglob("*")
+            if p.is_file() and p.name != "SHA256SUMS"
+        )
+        expected = [
+            f"{hashlib.sha256((REPORT_DIR / rel).read_bytes()).hexdigest()}  {rel}" for rel in files
+        ]
+        self.assertEqual(manifest, expected)
+
+    def test_archived_mcp_invariants(self):
+        for name, expect_native, expect_sync in (
+            ("pure-nosync", False, False),
+            ("native-sync", True, True),
+            ("native-nosync", True, False),
+        ):
+            data = json.loads((REPORT_DIR / name / "summary.json").read_text(encoding="utf-8"))
+            meta = data["meta"]
+            self.assertEqual(meta["cpu"], "AMD EPYC 7763 64-Core Processor")
+            self.assertEqual(meta["python"], "CPython 3.14.3")
+            self.assertIs(meta["native_available"], expect_native)
+            self.assertIs(meta["sync"], expect_sync)
+            self.assertEqual(meta["host_stability"]["steal_pct"], 0.0)
+            self.assertEqual(len(data["comparisons"]), 4)
+            for row in data["comparisons"]:
+                self.assertGreater(row["resident_speedup_x"], 1.0)
+                self.assertLess(row["ref_B"], 260)
 
 
 if __name__ == "__main__":
