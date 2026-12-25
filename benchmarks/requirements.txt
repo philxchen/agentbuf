@@ -1,5 +1,0 @@
-# Cross-format benchmark comparison dependencies only (not required by agentbuf or agentbuf-native).
-msgpack==1.2.4
-numpy==2.5.5
-protobuf==7.37.1
-pyarrow==26.0.1

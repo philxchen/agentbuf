@@ -62,10 +62,10 @@ Run from the repository root with [uv](https://docs.astral.sh/uv/):
 
 ```sh
 # 1. Z3 formal proofs, 10 negative mutations, and model-to-code conformance
-uv run --script verification/formal_proofs.py --require-native
+uv run --frozen --script verification/formal_proofs.py --require-native
 
 # 2. Hypothesis property-based and pure-vs-native differential tests
-uv run --script verification/test_properties.py --examples 200 --require-native
+uv run --frozen --script verification/test_properties.py --examples 200 --require-native
 
 # 3. ASan + UBSan instrumented _native tests and C++23 kernel fuzzer
 uv run --no-project python -B verification/run_sanitizers.py --fuzz-iters 50000

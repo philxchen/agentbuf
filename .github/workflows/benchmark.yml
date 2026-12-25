@@ -218,7 +218,7 @@ jobs:
           for variant in pure native; do
             vdir="$RUNNER_TEMP/cf-$variant"
             uv venv --no-project --python "$py_exe" "$vdir"
-            uv pip install --python "$vdir/bin/python" -r benchmarks/requirements.txt
+            UV_PROJECT_ENVIRONMENT="$vdir" uv sync --project benchmarks --frozen --no-install-project
             if [ "$variant" = "pure" ]; then
               uv pip install --python "$vdir/bin/python" --no-index --no-deps "$RUNNER_TEMP/wheels"/agentbuf-0.*.whl
             else
