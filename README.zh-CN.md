@@ -22,11 +22,12 @@ AgentBuf 是一个零第三方依赖的 Python 定长数值表二进制交接库
 
 ## 为什么需要 AgentBuf
 
-在多 Agent 调度、工具流水线或基准评估中直接通过 JSON 或 CSV 传递 10 万到 100 万行数值表（计时采样、传感器读数、指标明细），会遇到四个实际瓶颈（以下实测来自仓库 4 列计时样本，Apple M4 Pro，CPython 3.14.3）：
+在多 Agent 调度、工具流水线或基准评估中直接通过 JSON 或 CSV 传递 10 万到 100 万行数值表（计时采样、传感器读数、指标明细），会遇到五个实际瓶颈（以下实测来自仓库 4 列计时样本，Apple M4 Pro，CPython 3.14.3，以及 OpenAI `gpt-6.2-sol` Responses API 实时闭环评测）：
 
 | 直接传 JSON / CSV 的痛点 | AgentBuf 的做法 |
 | --- | --- |
 | 100 万行 JSON 对象数组会把管道或模型上下文撑大到 51.7 MB（CSV 为 20.7 MB） | 控制通道只传 222 字节 JSON `Reference`，数据本体留在共享文件或字节通道（1 万至 100 万行上下文负载削减 99.900%–99.999%） |
+| 即便只传 100–500 行非规律随机表，内联 CSV/JSON 也会逼着 `gpt-6.2-sol` 烧掉 `13,665–19,063` 总 Token（含 `4,839–5,027` 隐藏推理 token），500 行耗时 `37.7–38.6 s` | 传递 `agentbuf_ref` 将总 Token 削减 **96.4%–97.4%**（仅 `491` token、**`0` 推理 token**），500 行端到端提速 **16.3x–16.7x**（`2.31 s`），并 **100%** 拦截静默 `ms` → `us` 单位漂移（[实测报告](benchmarks/reports/agbuf001-llm-gpt62-sol/README.zh-CN.md)） |
 | 接收端 `json.loads()` 解析 100 万行对象会把峰值 RSS 推高到 384.6 MiB | 大于 1 MiB 的文件走只读 `mmap`，`column()` 与 `scan()` 按行惰性解包，额外内存 O(1)（100 万行消费者 RSS 为 43.2 MiB） |
 | 单位篡改（`ms` 变 `us`）、`NaN` 混入、符号链接与截断文件容易漏过（朴素 CSV 仅拦截 3/16，朴素 JSON 仅 2/16，朴素引用 JSON 仅 2/8） | 消费者由本地传入 `expected_schema`，核验推导长度、有限双精度、POSIX `O_NOFOLLOW` 路径与全量 SHA-256（24/24 对抗样本全部拦截） |
 | 列式原生框架需要安装第三方二进制包，且在小批次上仅启动就耗时 210–504 ms | `agentbuf` 纯 Python 3.11+ 标准库即可运行（`dependencies = []`），100 万行交接纯 Python 耗时 414.74 ms，安装可选 C++23 包 `agentbuf-native` 后降至 310.47 ms |
@@ -218,13 +219,24 @@ Apple M4 Pro（CPython 3.14.3）实测重点：
 - 10 万行 `mixed`（含 `d` 列）下，C++23 `all_finite_doubles` 把浮点有限性校验从 `3.0305 ms` 降到 `0.0271 ms`（112 倍）。
 - 100–100,000 行冷启动双进程文件交接（`auto`）中，Python 启动、模块导入与管道帧占端到端时间的 78.4%–98.0%（冷启动 `66.970–83.636 ms` vs 常驻进程 `1.098–13.905 ms`，提速 6.0x–61.0x；100 万行为 `159.667 ms` vs `88.659 ms`）。
 
-Linux CI（GitHub Actions Run `50803247757`，`Linux 7.0.0-1024-azure` x86_64，CPython 3.14.3，`clang 21.1.8`）：
+Linux CI（GitHub Actions x86_64，CPython 3.14.3）：
 
-- 在 `AMD EPYC 9V45` 上，`mincore` 验证冷读前 `0/4,151` 个 4-KiB 页驻留（验收 `48.998 ms`），热读前 `4,151/4,151` 页全量驻留（验收 `8.545 ms`）。10 万行小整数内存测试耗时 `20.499 ms`（纯 Python）/ `6.453 ms`（自动原生），对照 `struct`/Arrow/Protobuf/MessagePack 为 `46.563–79.836 ms`；100 万行双进程文件交接耗时 `636.75 ms`（纯 Python）/ `408.81 ms`（自动原生，`mmap` 单列扫描 `6.597 ms` vs 纯 Python `35.875 ms`），对照 MessagePack/Arrow/JSON 为 `1,147.19–2,373.74 ms`。
-- 在 `Intel Xeon 6973P-C` 上，Azure 虚拟盘 `fsync` 占大批量 `publish()` 耗时的 70.1%–76.6%，且 `82.91 ms` 冷启动导入使常驻 worker 在 100–100,000 行快 14.7x–238.5x（`1.080–19.016 ms` vs `257.590–279.595 ms`）。
-- 在 Linux AWS（`Intel Xeon 6975P-C`、`Linux 7.0.0-1021-aws`，GitHub Actions Run `51600696894`，[agbuf001-linux-durability](benchmarks/reports/agbuf001-linux-durability/README.zh-CN.md)）上，`ext4` 启用 `publish(..., sync=False)` 后在 100–1,000,000 行全区间与 `/dev/shm`（`tmpfs`）差距仅 `0.01–0.20 ms`（`resident` 模式：100 行快 2.73x / -63.3% 且 IQR 从 30.8% 收敛至 3.6%，10k 行快 1.49x / -32.7%，100k 行快 1.16x–1.20x）；本机冷启动 `import agentbuf` 为 `28.40–28.67 ms`（较裸 Python 净增约 `19.9 ms`，`preload()` 仅增约 `1.0 ms`）。
-- 在 Linux Azure（`AMD EPYC 7763`、`Linux 7.0.0-1024-azure`，GitHub Actions Run `51618206358`，[agbuf001-linux-mcp](benchmarks/reports/agbuf001-linux-mcp/README.zh-CN.md)）上，常驻 `examples/mcp_server.py`（`preload=True`、`sync=False`）使双工具 JSON-RPC 2.0 往返在 100 行快 **415.47x**（`0.693 ms` vs `287.919 ms`）、1 万行快 **85.87x**（`3.370 ms`）、10 万行快 **11.75x**（`26.606 ms`）、100 万行快 **2.14x**（`252.750 ms`），且引用恒为 `238–242 B`。
-- 真实 OpenAI Responses API 闭环实测（`gpt-6.2-sol`，[agbuf001-llm-gpt62-sol](benchmarks/reports/agbuf001-llm-gpt62-sol/README.zh-CN.md)，`realistic` 伪随机遥测 + 静默 `ms` → `us` 漂移）：`agentbuf_ref` 削减总 Token **96.4%–97.4%**（`491` vs `13,665` CSV / `19,063` JSON 对象，消掉 `4,839–5,027` 内部推理 token），端到端均值提速 **9.7x–10.1x**（`2.04 s` vs `19.85–20.57 s`，500 行随机求和 `2.31 s` vs `37.71–38.63 s`），并 **100%** 拦截静默单位漂移（`schema_mismatch`），而内联 CSV 与 JSON 均产生了 1,000 倍静默单位错误。
+- 在 Azure `AMD EPYC 9V45`（Run `50803247757`，`clang 21.1.8`）上，`mincore` 验证冷读前 `0/4,151` 个 4-KiB 页驻留（验收 `48.998 ms`），热读前 `4,151/4,151` 页全量驻留（验收 `8.545 ms`）。10 万行小整数内存测试耗时 `20.499 ms`（纯 Python）/ `6.453 ms`（自动原生），对照 `struct`/Arrow/Protobuf/MessagePack 为 `46.563–79.836 ms`；100 万行双进程文件交接耗时 `636.75 ms`（纯 Python）/ `408.81 ms`（自动原生，`mmap` 单列扫描 `6.597 ms` vs 纯 Python `35.875 ms`），对照 MessagePack/Arrow/JSON 为 `1,147.19–2,373.74 ms`。
+- 在 Azure `Intel Xeon 6973P-C`（Run `50803247757`）上，虚拟盘 `fsync` 占大批量 `publish()` 耗时的 70.1%–76.6%，且 `82.91 ms` 冷启动导入使常驻 worker 在 100–100,000 行快 14.7x–238.5x（`1.080–19.016 ms` vs `257.590–279.595 ms`）。
+- 在 AWS `Intel Xeon 6975P-C`（`Linux 7.0.0-1021-aws`，Run `51600696894`，[agbuf001-linux-durability](benchmarks/reports/agbuf001-linux-durability/README.zh-CN.md)）上，`ext4` 启用 `publish(..., sync=False)` 后在 100–1,000,000 行全区间与 `/dev/shm`（`tmpfs`）差距仅 `0.01–0.20 ms`（`resident` 模式：100 行快 2.73x / -63.3% 且 IQR 从 30.8% 收敛至 3.6%，10k 行快 1.49x / -32.7%，100k 行快 1.16x–1.20x）；本机冷启动 `import agentbuf` 为 `28.40–28.67 ms`（较裸 Python 净增约 `19.9 ms`，`preload()` 仅增约 `1.0 ms`）。
+- 在 Azure `AMD EPYC 7763`（`Linux 7.0.0-1024-azure`，Run `51618206358`，[agbuf001-linux-mcp](benchmarks/reports/agbuf001-linux-mcp/README.zh-CN.md)）上，常驻 `examples/mcp_server.py`（`preload=True`、`sync=False`）使双工具 JSON-RPC 2.0 往返在 100 行快 **415.47x**（`0.693 ms` vs `287.919 ms`）、1 万行快 **85.87x**（`3.370 ms`）、10 万行快 **11.75x**（`26.606 ms`）、100 万行快 **2.14x**（`252.750 ms`），且引用恒为 `238–242 B`。
+
+### 真实 LLM Token 与延迟消融（`gpt-6.2-sol`）
+
+通过 OpenAI Responses API（`/v1/responses`，默认 `reasoning_effort`，完整数据见 [agbuf001-llm-gpt62-sol](benchmarks/reports/agbuf001-llm-gpt62-sol/README.zh-CN.md)）在 `realistic` 套件（`sum_100_random`、`sum_500_random` 与静默单位漂移 `silent_unit_drift_100`）上实测：
+
+| 对照组 | 准确率 | 静默 `ms`→`us` 漂移 | Prompt Tokens | Reasoning Tokens | Total Tokens | 端到端均值耗时 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `inline_csv` | 2/3 (66.7%) | 静默错 1,000 倍 | 8,597 | 5,027 | 13,665 | 20.57 s |
+| `inline_json_objects` | 2/3 (66.7%) | 静默错 1,000 倍 | 14,182 | 4,839 | 19,063 | 19.85 s |
+| **`agentbuf_ref`** | **3/3 (100.0%)** | **100% 拦截（`schema_mismatch`）** | **432**（-95.0% / -97.0%） | **0** | **491**（**-96.4% / -97.4%**） | **2.04 s**（**9.7x–10.1x**） |
+
+单看 `sum_500_random`，`agentbuf_ref` 本地打包+校验+求和仅 `5.20 ms`，总 Token 减少 **81.4x**（`164` vs JSON `13,350` / CSV `9,249`），端到端耗时提速 **16.3x–16.7x**（`2.31 s` vs `37.71–38.63 s`）。
 
 ## 测试与验证保障
 

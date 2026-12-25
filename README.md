@@ -22,11 +22,12 @@ AgentBuf is a binary exchange library for fixed-width numeric tables in Python. 
 
 ## Why AgentBuf
 
-Passing 100,000 to 1,000,000 numeric rows (timings, sensor readings, telemetry samples, evaluation metrics) across Python tools or LLM orchestrators as inline JSON or CSV runs into four problems on the repository's 4-column timing workload (Apple M4 Pro, CPython 3.14.3):
+Passing 100,000 to 1,000,000 numeric rows (timings, sensor readings, telemetry samples, evaluation metrics) across Python tools or LLM orchestrators as inline JSON or CSV runs into five problems on the repository's 4-column timing workload (Apple M4 Pro, CPython 3.14.3, plus live OpenAI `gpt-6.2-sol` Responses API evaluation):
 
 | What breaks with inline JSON or CSV | How AgentBuf handles it |
 | --- | --- |
 | 1M rows of JSON objects bloat pipes or agent prompts to 51.7 MB (20.7 MB CSV) | The control channel carries only a 222-byte JSON `Reference` while binary data stays in a shared file or buffer (99.900%–99.999% smaller context at 10k–1M rows) |
+| Even on 100–500 irregular rows, inline CSV/JSON forces `gpt-6.2-sol` to burn `13,665–19,063` total tokens (`4,839–5,027` internal reasoning tokens) and `37.7–38.6 s` on 500 random rows | Passing an `agentbuf_ref` cuts total tokens by **96.4%–97.4%** (`491` tokens, **`0` reasoning tokens**), cuts 500-row E2E latency **16.3x–16.7x** (`2.31 s`), and catches **100%** of silent `ms` → `us` unit drift ([report](benchmarks/reports/agbuf001-llm-gpt62-sol/README.md)) |
 | `json.loads()` on 1M object rows pushes consumer peak RSS to 384.6 MiB | Files over 1 MiB open via read-only `mmap`; `column()` and `scan()` unpack lazily in O(1) extra memory (43.2 MiB consumer RSS at 1M rows) |
 | Unit shifts (`ms` to `us`), `NaN` values, symlinks, and truncated files slip past (`3/16` caught by naive CSV, `2/16` by naive JSON, `2/8` by naive ref-JSON) | The consumer enforces its own `expected_schema`, derived byte count, finite IEEE 754 doubles, POSIX `O_NOFOLLOW` traversal, and SHA-256 (`24/24` adversarial cases rejected) |
 | Native columnar stacks pull in third-party wheels and add 210–504 ms startup on small batches | The `agentbuf` wheel uses only the Python 3.11+ standard library (`dependencies = []`), with optional `agentbuf-native` C++23 acceleration above 16,384 rows |
@@ -218,13 +219,24 @@ On Apple M4 Pro (CPython 3.14.3):
 - On 100,000 `mixed` rows (including a `d` column), C++23 `all_finite_doubles` cuts float validation from `3.0305 ms` to `0.0271 ms` (112x).
 - In cold two-process handoffs (`auto`, 100–100,000 rows), Python startup, module import, and pipe framing take 78.4%–98.0% of wall time (`66.970–83.636 ms` cold vs. `1.098–13.905 ms` in persistent workers, 6.0x–61.0x faster; `159.667 ms` vs. `88.659 ms` at 1M rows).
 
-On Linux CI (GitHub Actions run `50803247757`, `Linux 7.0.0-1024-azure` x86_64, CPython 3.14.3, `clang 21.1.8`):
+On Linux CI (GitHub Actions x86_64, CPython 3.14.3):
 
-- On `AMD EPYC 9V45`, `mincore` verified 0/4,151 4-KiB pages resident before cold `open_verified` (`48.998 ms` verify) vs. 4,151/4,151 warm (`8.545 ms`). 100k small ints in memory finished in `20.499 ms` pure / `6.453 ms` auto native (vs. `46.563–79.836 ms` for `struct`, Arrow IPC, Protobuf, and MessagePack). The 1M-row file handoff finished in `636.75 ms` pure / `408.81 ms` auto native (`6.597 ms` `mmap` column scan vs. `35.875 ms` pure), compared with `1,147.19–2,373.74 ms` for MessagePack, Arrow IPC, and JSON.
-- On `Intel Xeon 6973P-C`, Azure virtual-disk `fsync` takes 70.1%–76.6% of large `publish()` latency, and `82.91 ms` cold Python + import time makes resident workers 14.7x–238.5x faster at 100–100,000 rows (`1.080–19.016 ms` vs. `257.590–279.595 ms`).
-- On Linux AWS (`Intel Xeon 6975P-C`, `Linux 7.0.0-1021-aws`, GitHub Actions run `51600696894`, [agbuf001-linux-durability](benchmarks/reports/agbuf001-linux-durability/README.md)), same-host paired `publish(..., sync=False)` on `ext4` matches `/dev/shm` (`tmpfs`) within `0.01–0.20 ms` across 100–1,000,000 rows (`resident`: 2.73x / -63.3% at 100 rows with IQR falling from 30.8% to 3.6%, 1.49x / -32.7% at 10k rows, 1.16x–1.20x at 100k rows), while cold `import agentbuf` takes `28.40–28.67 ms` (`~19.9 ms` above bare Python; `preload()` adds `~1.0 ms`).
-- On Linux Azure (`AMD EPYC 7763`, `Linux 7.0.0-1024-azure`, GitHub Actions run `51618206358`, [agbuf001-linux-mcp](benchmarks/reports/agbuf001-linux-mcp/README.md)), keeping `examples/mcp_server.py` resident (`preload=True`, `sync=False`) speeds up full two-tool JSON-RPC 2.0 handoffs by **415.47x** at 100 rows (`0.693 ms` vs. `287.919 ms`), **85.87x** at 10,000 rows (`3.370 ms`), **11.75x** at 100,000 rows (`26.606 ms`), and **2.14x** at 1,000,000 rows (`252.750 ms`) with constant `238–242 B` references.
-- Live OpenAI Responses API evaluation on `gpt-6.2-sol` ([agbuf001-llm-gpt62-sol](benchmarks/reports/agbuf001-llm-gpt62-sol/README.md), `realistic` irregular telemetry + silent `ms` → `us` drift): `agentbuf_ref` cuts total tokens by **96.4%–97.4%** (`491` vs. `13,665` CSV / `19,063` JSON objects, eliminating `4,839–5,027` internal reasoning tokens), speeds up mean E2E latency **9.7x–10.1x** (`2.04 s` vs. `19.85–20.57 s`; `2.31 s` vs. `37.71–38.63 s` on 500 random rows), and catches **100%** of silent unit drift (`schema_mismatch`) where both inline CSV and inline JSON objects returned silent 1,000x unit errors.
+- On Azure `AMD EPYC 9V45` (Run `50803247757`, `clang 21.1.8`), `mincore` verified 0/4,151 4-KiB pages resident before cold `open_verified` (`48.998 ms` verify) vs. 4,151/4,151 warm (`8.545 ms`). 100k small ints in memory finished in `20.499 ms` pure / `6.453 ms` auto native (vs. `46.563–79.836 ms` for `struct`, Arrow IPC, Protobuf, and MessagePack). The 1M-row file handoff finished in `636.75 ms` pure / `408.81 ms` auto native (`6.597 ms` `mmap` column scan vs. `35.875 ms` pure), compared with `1,147.19–2,373.74 ms` for MessagePack, Arrow IPC, and JSON.
+- On Azure `Intel Xeon 6973P-C` (Run `50803247757`), virtual-disk `fsync` takes 70.1%–76.6% of large `publish()` latency, and `82.91 ms` cold Python + import time makes resident workers 14.7x–238.5x faster at 100–100,000 rows (`1.080–19.016 ms` vs. `257.590–279.595 ms`).
+- On AWS `Intel Xeon 6975P-C` (`Linux 7.0.0-1021-aws`, Run `51600696894`, [agbuf001-linux-durability](benchmarks/reports/agbuf001-linux-durability/README.md)), same-host paired `publish(..., sync=False)` on `ext4` matches `/dev/shm` (`tmpfs`) within `0.01–0.20 ms` across 100–1,000,000 rows (`resident`: 2.73x / -63.3% at 100 rows with IQR falling from 30.8% to 3.6%, 1.49x / -32.7% at 10k rows, 1.16x–1.20x at 100k rows), while cold `import agentbuf` takes `28.40–28.67 ms` (`~19.9 ms` above bare Python; `preload()` adds `~1.0 ms`).
+- On Azure `AMD EPYC 7763` (`Linux 7.0.0-1024-azure`, Run `51618206358`, [agbuf001-linux-mcp](benchmarks/reports/agbuf001-linux-mcp/README.md)), keeping `examples/mcp_server.py` resident (`preload=True`, `sync=False`) speeds up full two-tool JSON-RPC 2.0 handoffs by **415.47x** at 100 rows (`0.693 ms` vs. `287.919 ms`), **85.87x** at 10,000 rows (`3.370 ms`), **11.75x** at 100,000 rows (`26.606 ms`), and **2.14x** at 1,000,000 rows (`252.750 ms`) with constant `238–242 B` references.
+
+### Live LLM token & latency ablation (`gpt-6.2-sol`)
+
+Measured on OpenAI's Responses API (`/v1/responses`, default `reasoning_effort`, [agbuf001-llm-gpt62-sol](benchmarks/reports/agbuf001-llm-gpt62-sol/README.md)) across the `realistic` suite (`sum_100_random`, `sum_500_random`, and `silent_unit_drift_100`):
+
+| Arm | Accuracy | Silent `ms`→`us` Trap | Prompt Tokens | Reasoning Tokens | Total Tokens | Mean E2E Latency |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `inline_csv` | 2/3 (66.7%) | 1,000x unit error | 8,597 | 5,027 | 13,665 | 20.57 s |
+| `inline_json_objects` | 2/3 (66.7%) | 1,000x unit error | 14,182 | 4,839 | 19,063 | 19.85 s |
+| **`agentbuf_ref`** | **3/3 (100.0%)** | **Intercepted (`schema_mismatch`)** | **432** (-95.0% / -97.0%) | **0** | **491** (**-96.4% / -97.4%**) | **2.04 s** (**9.7x–10.1x**) |
+
+On `sum_500_random` alone, `agentbuf_ref` runs `publish` + `open_verified` + `sum` locally in `5.20 ms` and cuts total tokens **81.4x** (`164` vs. `13,350` JSON / `9,249` CSV) and E2E latency **16.3x–16.7x** (`2.31 s` vs. `37.71–38.63 s`).
 
 ## Tests and verification
 
