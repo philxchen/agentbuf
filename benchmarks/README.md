@@ -55,6 +55,10 @@ uv --no-cache run --no-project python -B benchmarks/audit_handoff.py benchmarks/
 
 PYTHONPATH=src uv --no-cache run --no-project --python 3.14.3 python -B benchmarks/agent_ablation.py --mode offline --out benchmarks/results/agent-ablation
 uv --no-cache run --no-project --python 3.14.3 python -B benchmarks/micro_ablation.py --out benchmarks/results/micro-ablation
+PYTHONPATH=src uv --no-cache run --no-project --python 3.14.3 python -B benchmarks/durability.py --dispatch auto --out benchmarks/results/durability
+PYTHONPATH=src uv --no-cache run --no-project --python 3.14.3 python -B benchmarks/mcp_handoff.py --no-sync --out benchmarks/results/mcp-handoff
+# Live OpenAI Responses API ablation (requires OPENAI_API_KEY in environment):
+PYTHONPATH=src uv --no-cache run --no-project --python 3.14.3 python -B benchmarks/agent_ablation.py --mode llm --provider openai --model gpt-6.2-sol --task-suite realistic --out benchmarks/results/llm-realistic
 ```
 
 To benchmark installed wheels instead of the source tree (matching [agbuf001-cross-format](reports/agbuf001-cross-format/README.md)), build the wheel with `scripts/check_release.py` (and optionally `native/`), install into a separate venv, and run [binary.py](binary.py), [handoff.py](handoff.py), or [release.py](release.py) from that venv without `PYTHONPATH`.
