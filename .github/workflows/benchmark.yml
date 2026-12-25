@@ -14,22 +14,6 @@ on:
           - cross-format
           - durability
           - mcp
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/benchmark.yml
-      - benchmarks/release.py
-      - benchmarks/micro_ablation.py
-      - benchmarks/agent_ablation.py
-      - benchmarks/binary.py
-      - benchmarks/handoff.py
-      - benchmarks/handoff_worker.py
-      - benchmarks/durability.py
-      - benchmarks/mcp_handoff.py
-      - examples/mcp_server.py
-      - src/agentbuf/**
-      - native/src/**
-      - native/backend.py
 
 permissions:
   contents: read
