@@ -6,8 +6,10 @@
 
 **Pass 222-byte JSON references instead of 50 MB arrays between Python tools and AI agents.**
 
+[![PyPI](https://img.shields.io/pypi/v/agentbuf?color=3776AB&logo=pypi&logoColor=white)](https://pypi.org/project/agentbuf/)
 [![CI](https://github.com/philxchen/agentbuf/actions/workflows/ci.yml/badge.svg)](https://github.com/philxchen/agentbuf/actions/workflows/ci.yml)
 [![Linux Benchmarks](https://github.com/philxchen/agentbuf/actions/workflows/benchmark.yml/badge.svg)](https://github.com/philxchen/agentbuf/actions/workflows/benchmark.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/philxchen/agentbuf/badge)](https://scorecard.dev/viewer/?uri=github.com/philxchen/agentbuf)
 [![Python 3.11-3.15](https://img.shields.io/badge/python-3.11--3.15-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![Zero Runtime Deps](https://img.shields.io/badge/dependencies-zero%20%28stdlib%29-00B8E6)](pyproject.toml)
 [![Protocol AGBUF001 v1](https://img.shields.io/badge/wire-AGBUF001%20v1-FF7A1A)](PROTOCOL.md)
@@ -260,6 +262,23 @@ Optional verification tooling lives under [verification/](verification/README.md
 | Sanitizers and C++23 fuzzing | [run_sanitizers.py](verification/run_sanitizers.py), [fuzz_native.cpp](verification/fuzz_native.cpp) | `_native.cpp` compiled with `-fsanitize=address,undefined` and kernel fuzzing over the shared [`_kernels.hpp`](native/src/agentbuf_native/_kernels.hpp) header |
 
 Z3 verifies mathematical models of the protocol rather than whole-program CPython or machine code; OS kernel/POSIX semantics, CPU FPU hardware, CPython/stdlib correctness, out-of-band sender authentication, and concurrent external mutation of open files remain outside the verification boundary. See [verification/README.md](verification/README.md) for reproduction commands.
+
+### Supply-chain and release verification
+
+Releases are published from signed Git tags via keyless OIDC Trusted Publishing (separate `pypi` and `pypi-native` approval environments, zero long-lived API tokens), with PyPI PEP 740 Sigstore attestations, GitHub SLSA Build Provenance attestations, and immutable GitHub Releases. To verify downloaded wheels or source archives independently:
+
+```sh
+# 1) Verify PyPI PEP 740 Sigstore provenance directly against PyPI
+uvx pypi-attestations verify pypi --repository https://github.com/philxchen/agentbuf pypi:agentbuf-0.2.0-py3-none-any.whl
+
+# 2) Verify GitHub SLSA Build Provenance (for releases attaching artifacts & SHA256SUMS)
+gh attestation verify agentbuf-*.whl --repo philxchen/agentbuf
+
+# 3) Verify the SSH-signed release tag in Git
+git tag -v v0.2.0
+```
+
+See [SECURITY.md](SECURITY.md) for the full threat model and verification details.
 
 ## FAQ
 
