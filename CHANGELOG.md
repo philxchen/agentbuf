@@ -5,29 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Added
-
-- Linux CI `mcp` benchmark job in `.github/workflows/benchmark.yml` and archived Azure Linux resident stdio MCP report (`benchmarks/reports/agbuf001-linux-mcp/`, Run `51618206358`, `415.47x` speedup at `100` rows, `2.14x` at `1M` rows) with `SHA256SUMS` audit tests in `benchmarks/test_mcp_handoff.py`.
-- OpenAI Responses API (`/v1/responses`), `--reasoning-effort`, `reasoning_tokens` tracking, and `--task-suite realistic` (seeded irregular telemetry + silent `ms` → `us` unit drift) in `benchmarks/agent_ablation.py`, plus archived live `gpt-6.2-sol` evaluation (`benchmarks/reports/agbuf001-llm-gpt62-sol/`) with `SHA256SUMS` audit tests in `benchmarks/test_ablations.py`.
-
-### Changed
-
-- Updated `SECURITY.md` supported versions table to `0.2.x`, synchronized `verification/README*.md` mutation counts, and added `durability.py`, `mcp_handoff.py`, and `--mode llm` reproduction commands to `benchmarks/README*.md`.
-
-### Fixed
-
-- Fixed `cibuildwheel` `{project}` test paths in `.github/workflows/release.yml` (`{project}/core-dist` and `{project}/tests` instead of `{project}/../`), enabling green cross-platform wheel builds and tests across `ubuntu-latest`, `ubuntu-24.04-arm`, and `macos-latest`.
-
-## [0.2.0] - 2026-12-24
+## [0.2.0] - 2026-12-25
 
 ### Added
 
 - Explicit `sync: bool = True` keyword argument on `publish(root, path, schema, rows, *, sync=True)` so callers on high-latency cloud disks can opt into `sync=False` for ephemeral same-host handoffs while keeping `0o400`, exclusive `os.link` commits, and full consumer verification.
 - `prune(root, directory=None, *, max_age_s=None, max_bytes=None, max_files=None, orphan_age_s=None)` and `PruneResult`: non-recursive, pinned-`dir_fd`, unlink-only retention cleanup for committed `AGBUF001` files and explicitly aged `.agentbuf-*` orphan temp files, preserving active read-only `mmap` handles (`SIGBUS`-safe) and ignoring non-`AGBUF001` or special files.
 - Pure-stdlib resident stdio MCP JSON-RPC 2.0 server (`examples/mcp_server.py`) with 5 composable tools (`collect_telemetry`, `filter_telemetry`, `summarize_telemetry`, `inspect_workspace`, `prune_workspace`), automatic workspace retention caps, multi-process stdio integration tests (`tests/test_mcp_server.py`), and resident vs. cold MCP benchmark (`benchmarks/mcp_handoff.py`).
-- Cloud-disk durability and `tmpfs` (`/dev/shm`) paired benchmark driver (`benchmarks/durability.py`), Linux CI `durability` job in `.github/workflows/benchmark.yml`, and archived AWS Linux report (`benchmarks/reports/agbuf001-linux-durability/`, Run `51600696894`) with `SHA256SUMS` audit tests in `benchmarks/test_durability.py`.
+- Cloud-disk durability and `tmpfs` (`/dev/shm`) paired benchmark driver (`benchmarks/durability.py`), Linux CI `durability` and `mcp` jobs in `.github/workflows/benchmark.yml`, archived AWS Linux durability report (`benchmarks/reports/agbuf001-linux-durability/`, Run `51600696894`), and archived Azure Linux resident stdio MCP report (`benchmarks/reports/agbuf001-linux-mcp/`, Run `51618206358`, `415.47x` speedup at `100` rows, `2.14x` at `1M` rows) with `SHA256SUMS` audit tests (`benchmarks/test_durability.py`, `benchmarks/test_mcp_handoff.py`).
+- OpenAI Responses API (`/v1/responses`), `--reasoning-effort`, `reasoning_tokens` tracking, and `--task-suite realistic` (seeded irregular telemetry + silent `ms` → `us` unit drift) in `benchmarks/agent_ablation.py`, plus archived live `gpt-6.2-sol` evaluation (`benchmarks/reports/agbuf001-llm-gpt62-sol/`, `-96.4%`–`-97.4%` total tokens, `0` reasoning tokens, `100%` drift interception) with `SHA256SUMS` audit tests in `benchmarks/test_ablations.py`.
 - Z3 SMT theorem `T3.3` and negative mutations `MUT9`/`MUT10` covering `sync=True` fsync enforcement and `prune()` unlink-only / foreign-file / live-temp safety (`12/12` UNSAT theorems, `10/10` SAT negative mutations), plus Hypothesis `mmap` + `prune()` lifecycle checks and multi-process concurrent `publish` + `mmap` + `prune` tests.
 
 ### Changed
@@ -35,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replaced `secrets.token_hex(16)` with `os.urandom(16).hex()` in `src/agentbuf/storage.py` to drop eager `secrets`/`random`/`hmac`/`base64` imports and cut pure `import agentbuf` cold startup overhead (~29% on Apple M4 Pro) without changing protocol behavior or entropy.
 - Enhanced `examples/mcp_server.py` ergonomics and diagnostics without altering core wire formats or `AgentBufError.code` values: `filter_telemetry` and `summarize_telemetry` now accept `reference` as a raw 5-key JSON string, a structured 5-key JSON object (avoiding string-quote escaping), or a resident batch handle (`runs/<batch_id>.bin` / `<batch_id>`) backed by a bounded 4,096-entry LRU while preserving full `open_verified()` verification; error responses append a `detail:` second text block (leaving `content[0]["text"]` unchanged); and `prune_workspace` reports bounded `remaining_paths` (up to 16 entries).
 - Simplified and deduplicated `examples/mcp_server.py`, `native/src/agentbuf_native/_native.cpp` (RAII `MemGuard` and shared pack/iterator GC templates), `src/agentbuf/storage.py`, `verification/formal_proofs.py`, and benchmark helpers (`-490` net lines) with no protocol or API changes.
+- Updated `SECURITY.md` supported versions table to `0.2.x`, promoted live `gpt-6.2-sol` token & latency savings in `README.md` / `README.zh-CN.md`, synchronized `verification/README*.md` mutation counts, and added `durability.py`, `mcp_handoff.py`, and `--mode llm` reproduction commands to `benchmarks/README*.md`.
+
+### Fixed
+
+- Fixed `cibuildwheel` `{project}` test paths in `.github/workflows/release.yml` (`{project}/core-dist` and `{project}/tests` instead of `{project}/../`), enabling green cross-platform wheel builds and tests across `ubuntu-latest`, `ubuntu-24.04-arm`, and `macos-latest`.
 
 ## [0.1.0] - 2026-12-21
 
