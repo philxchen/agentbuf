@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: GitHub Discussions (Q&A, Workflows, Ideas)
+    url: https://github.com/philxchen/agentbuf/discussions
+    about: Ask questions, share multi-tool workflows, or discuss v0.3 roadmap ideas.
+  - name: Security Vulnerability (Private Report)
+    url: https://github.com/philxchen/agentbuf/security/advisories/new
+    about: Report security or verification bypasses privately per SECURITY.md (do not open a public issue).
+  - name: Protocol Specification (PROTOCOL.md)
+    url: https://github.com/philxchen/agentbuf/blob/main/PROTOCOL.md
+    about: Canonical AGBUF001 wire layout, 5-key Reference rules, and closed 31-code error table.

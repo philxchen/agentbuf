@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="AgentBuf: Pass a reference, not the table">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#09101D"/>
+      <stop offset="55%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#111C33"/>
+    </linearGradient>
+    <linearGradient id="accentBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#00B8E6"/>
+      <stop offset="100%" stop-color="#FF7A1A"/>
+    </linearGradient>
+    <radialGradient id="cyanGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#00B8E6" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#00B8E6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orangeGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FF7A1A" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FF7A1A" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M 48 0 L 0 0 0 48" fill="none" stroke="#1E293B" stroke-width="1" opacity="0.45"/>
+    </pattern>
+  </defs>
+
+  <!-- Crisp dark canvas + subtle technical grid -->
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#grid)"/>
+  <rect x="0" y="0" width="1280" height="8" fill="url(#accentBar)"/>
+
+  <!-- Ambient corner glows -->
+  <circle cx="190" cy="150" r="300" fill="url(#cyanGlow)"/>
+  <circle cx="1090" cy="500" r="320" fill="url(#orangeGlow)"/>
+
+  <!-- LEFT COLUMN: High-contrast billboard typography -->
+  <!-- Logo (scaled cleanly to 108x108) -->
+  <g transform="translate(64, 74) scale(0.422)">
+    <polygon points="128,8 232,68 232,188 128,248 24,188 24,68" fill="#0F172A" stroke="#334155" stroke-width="4"/>
+    <g stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d="M128 20 L34 74 V182 L50 191 M92 56 L48 82 V124" stroke="#00B8E6"/>
+      <path d="M128 20 L222 74 V182 L206 191 M164 56 L208 82 V124" stroke="#FF7A1A"/>
+    </g>
+    <polygon points="128,44 94,84 128,124" fill="#00B8E6"/>
+    <polygon points="128,44 162,84 128,124" fill="#FF7A1A"/>
+    <polygon points="128,68 142,84 128,100 114,84" fill="#0F172A"/>
+    <path d="M128 44 L162 84 L128 124 L94 84 Z M128 68 L142 84 L128 100 L114 84 Z M128 44 V68 M128 100 V124 M94 84 H114 M142 84 H162"
+          stroke="#FFFFFF" stroke-width="6" stroke-linejoin="round" fill="none"/>
+    <g stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d="M110 118 L86 132 L128 156 L170 132 L146 118 M128 136 V156" stroke="#FFFFFF"/>
+      <path d="M100 108 L54 134 L94 157" stroke="#00B8E6"/>
+      <path d="M94 157 L128 176 L162 157" stroke="#FFFFFF"/>
+      <path d="M162 157 L202 134 L156 108" stroke="#FF7A1A"/>
+      <path d="M66 154 L54 161 L94 184" stroke="#00B8E6"/>
+      <path d="M94 184 L128 203 L162 184" stroke="#FFFFFF"/>
+      <path d="M162 184 L202 161 L190 154" stroke="#FF7A1A"/>
+      <path d="M66 181 L54 188 L94 211" stroke="#00B8E6"/>
+      <path d="M94 211 L128 230 L162 211" stroke="#FFFFFF"/>
+      <path d="M162 211 L202 188 L190 181" stroke="#FF7A1A"/>
+    </g>
+  </g>
+
+  <text x="196" y="148" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="64" font-weight="800" fill="#FFFFFF" letter-spacing="-1.2">AgentBuf</text>
+
+  <!-- Main 2-line punchline (huge, readable even at 320px thumbnail width) -->
+  <text x="68" y="274" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="56" font-weight="800" fill="#FFFFFF" letter-spacing="-1">Pass a reference,</text>
+  <text x="68" y="344" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="56" font-weight="800" fill="#38BDF8" letter-spacing="-1">not the table.</text>
+
+  <!-- Crisp 2-line subtitle -->
+  <text x="68" y="416" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="24.5" font-weight="500" fill="#CBD5E1">Verified binary tables between local Python</text>
+  <text x="68" y="452" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="24.5" font-weight="500" fill="#CBD5E1">tools and MCP — out of the LLM prompt.</text>
+
+  <!-- 3 bold high-contrast badges -->
+  <g font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="18" font-weight="700">
+    <rect x="68" y="502" width="168" height="48" rx="10" fill="#0C2A3E" stroke="#38BDF8" stroke-width="1.6"/>
+    <text x="152" y="533" text-anchor="middle" fill="#E0F2FE">Python 3.11+</text>
+
+    <rect x="252" y="502" width="144" height="48" rx="10" fill="#0C2A3E" stroke="#38BDF8" stroke-width="1.6"/>
+    <text x="324" y="533" text-anchor="middle" fill="#E0F2FE">Zero Deps</text>
+
+    <rect x="412" y="502" width="148" height="48" rx="10" fill="#1E293B" stroke="#64748B" stroke-width="1.6"/>
+    <text x="486" y="533" text-anchor="middle" fill="#FDBA74">Apache-2.0</text>
+  </g>
+
+  <!-- RIGHT COLUMN: Bold 3-node architecture diagram with clean right-side binary bypass -->
+  <rect x="648" y="64" width="574" height="512" rx="20" fill="#0B1324" stroke="#334155" stroke-width="2"/>
+
+  <!-- Node 1: Producer Tool -->
+  <rect x="680" y="96" width="442" height="106" rx="14" fill="#132238" stroke="#00B8E6" stroke-width="2"/>
+  <text x="708" y="138" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="25" font-weight="800" fill="#38BDF8">1. Producer Tool</text>
+  <text x="708" y="174" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="18" font-weight="600" fill="#E2E8F0">Writes AGBUF001 file (0o400)</text>
+
+  <!-- Arrow 1 -> 2 with high-contrast orange pill -->
+  <line x1="772" y1="202" x2="772" y2="254" stroke="#FF7A1A" stroke-width="3.5"/>
+  <polygon points="772,264 763,248 781,248" fill="#FF7A1A"/>
+  <rect x="798" y="214" width="214" height="36" rx="18" fill="#2A1710" stroke="#FF7A1A" stroke-width="1.5"/>
+  <text x="905" y="238" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="16.5" font-weight="700" fill="#FDBA74">5-key JSON ref</text>
+
+  <!-- Node 2: Agent / MCP -->
+  <rect x="680" y="268" width="442" height="102" rx="14" fill="#151E32" stroke="#FF7A1A" stroke-width="2"/>
+  <text x="708" y="309" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="25" font-weight="800" fill="#FB923C">2. Agent / MCP</text>
+  <text x="708" y="344" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="19.5" font-weight="500" fill="#CBD5E1">Routes ref · never copies raw rows</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="772" y1="370" x2="772" y2="422" stroke="#FF7A1A" stroke-width="3.5"/>
+  <polygon points="772,432 763,416 781,416" fill="#FF7A1A"/>
+  <text x="800" y="408" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="17" font-weight="700" fill="#94A3B8">open_verified()</text>
+
+  <!-- Direct binary bypass in right gutter (clear separation between text and dashed line) -->
+  <path d="M 1122 149 H 1188 V 490 H 1134" fill="none" stroke="#00B8E6" stroke-width="3.5" stroke-dasharray="8 6"/>
+  <polygon points="1124,490 1140,481 1140,499" fill="#00B8E6"/>
+  <text x="1156" y="319" text-anchor="middle" transform="rotate(90 1156 319)" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="14.5" font-weight="700" fill="#7DD3FC" letter-spacing="0.8">BINARY FILE (SHARED DISK)</text>
+
+  <!-- Node 3: Consumer Tool -->
+  <rect x="680" y="436" width="442" height="108" rx="14" fill="#132238" stroke="#00B8E6" stroke-width="2"/>
+  <text x="708" y="478" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="25" font-weight="800" fill="#38BDF8">3. Consumer Tool</text>
+  <text x="708" y="514" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="18" font-weight="600" fill="#E2E8F0">Schema · Units · SHA-256 · mmap</text>
+</svg>

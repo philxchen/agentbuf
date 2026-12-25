@@ -42,7 +42,7 @@ Both `agentbuf` and `agentbuf-native` are built and published in GitHub Actions 
 # Verify PyPI PEP 740 Sigstore provenance directly against PyPI
 uvx pypi-attestations verify pypi \
   --repository https://github.com/philxchen/agentbuf \
-  pypi:agentbuf-0.2.0-py3-none-any.whl
+  pypi:agentbuf-0.2.1-py3-none-any.whl
 
 # Verify GitHub SLSA Build Provenance
 gh attestation verify agentbuf-*.whl --repo philxchen/agentbuf
@@ -51,7 +51,7 @@ gh attestation verify agentbuf-*.whl --repo philxchen/agentbuf
 sha256sum -c SHA256SUMS
 
 # Verify the signed Git tag
-git tag -v v0.2.0
+git tag -v v0.2.1
 ```
 
 ## Reporting a Vulnerability

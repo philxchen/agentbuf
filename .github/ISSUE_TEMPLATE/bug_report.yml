@@ -1,0 +1,54 @@
+name: Bug Report
+description: Report a defect in agentbuf, agentbuf-native, or the reference examples.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If you found a **security vulnerability** or verification bypass, please do **not** open a public issue—use [GitHub Private Vulnerability Reporting](https://github.com/philxchen/agentbuf/security/advisories/new) instead.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - agentbuf (pure Python core)
+        - agentbuf-native (optional C++23 accelerator)
+        - examples/mcp_server.py or examples/
+        - Benchmarks or verification suite
+        - Documentation / PROTOCOL.md
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Package version
+      placeholder: "e.g. agentbuf 0.2.1 (with or without agentbuf-native 0.2.1)"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Python version & OS / Architecture
+      placeholder: "e.g. CPython 3.14.3 on macOS arm64 / Ubuntu 24.04 x86_64"
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Paste a minimal runnable snippet, command, or wire payload.
+      render: python
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected vs. actual behavior
+      description: Include the exact exception type and `AgentBufError.code` (if applicable).
+    validations:
+      required: true

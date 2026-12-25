@@ -4,7 +4,7 @@
 
 # AgentBuf: Pass a reference, not the table
 
-**Keep large numeric tables out of agent prompts and MCP messages.**
+**Pass fixed-width numeric tables between local Python tools by verified reference instead of pasting raw rows into agent prompts or MCP messages.**
 
 [![PyPI](https://img.shields.io/pypi/v/agentbuf?color=3776AB&logo=pypi&logoColor=white)](https://pypi.org/project/agentbuf/)
 [![CI](https://github.com/philxchen/agentbuf/actions/workflows/ci.yml/badge.svg)](https://github.com/philxchen/agentbuf/actions/workflows/ci.yml)
@@ -16,64 +16,64 @@ English · [简体中文](README.zh-CN.md) · [Wire Protocol (`AGBUF001`)](PROTO
 
 </div>
 
-Instead of pasting hundreds or millions of numeric rows (timings, sensor readings, telemetry) into an LLM context or pipe, send a small 5-key JSON `Reference`. The receiving tool opens the binary `AGBUF001` table read-only, checks the expected schema, declared units, byte count, finite IEEE 754 floats, and full SHA-256 digest before reading row 0.
+When one local Python tool collects a numeric table (request latencies, sensor readings, benchmark metrics) and another tool needs the original rows—because the filter window or threshold is only chosen afterward—the model only needs to decide what happens next, not copy thousands of rows through its context.
 
-AgentBuf is a zero-dependency Python 3.11+ library (`dependencies = []`) with a documented wire format, an optional `agentbuf-native` C++23 accelerator, and a resident stdio MCP server. In an OpenAI `gpt-6.2-sol` telemetry benchmark ([report](benchmarks/reports/agbuf001-llm-gpt62-sol/README.md)), the reference workflow used **491 total tokens** versus **13,665–19,063** for inline CSV/JSON, ran **500-row E2E in 2.31 s** versus **37.71–38.63 s**, and caught every declared `ms` → `us` unit mismatch locally in **3.62 ms**.
+AgentBuf writes an immutable little-endian binary table (`AGBUF001`) to a shared local directory and passes a compact 5-key JSON `Reference`. The receiving tool opens the file read-only and verifies its own independently declared `expected_schema`, byte size, finite IEEE 754 floats, and full SHA-256 digest before reading row 0. Core `agentbuf` uses only the Python 3.11+ standard library (`dependencies = []`), with an optional C++23 accelerator (`agentbuf-native`) and a pure-stdlib stdio MCP reference server in [examples/mcp_server.py](examples/mcp_server.py).
+
+> **Don't overcomplicate simple cases**: If your first tool already knows the summary needed next, just return the summary. If both tools run in the same Python process, pass ordinary objects.
+
+## How it works: `collect → filter → summarize`
+
+Consider a multi-step telemetry workflow where Tool 1 cannot pre-summarize because the user or agent chooses the filter criteria afterward (for example: *"keep only successful requests slower than `250 ms`, then summarize them"*):
 
 ```text
-Producer tool ──writes──▶ Shared file (AGBUF001: 40 B header + little-endian rows, 0o400, os.link)
-      │
-      └──~222 B JSON Reference──▶ Agent / MCP / pipe (raw table stays out of the prompt)
-                                       │
-                                       ▼
-Consumer tool ◀──verifies── expected_schema + declared units + byte size + SHA-256 + finite floats
-                                       │
-                                       ▼
-                              Lazy mmap query (O(1) memory) ──▶ Summary or .code error to model
+1. collect_telemetry(rows=10_000)
+   ├── writes 170,040 B immutable file (runs/run1.bin, 0o400, os.link)
+   └── returns 218 B JSON Reference to agent / MCP control plane
+           │
+           ▼
+2. filter_telemetry(reference, min_elapsed_ms=250, only_ok=True)
+   ├── open_verified() checks expected_schema, POSIX path, finite floats, SHA-256
+   ├── streams 2,500 matching rows to a new immutable file (runs/run1_slow_ok.bin, 42,540 B)
+   └── returns 225 B derived Reference (raw rows never enter the prompt)
+           │
+           ▼
+3. summarize_telemetry(derived_reference)
+   ├── open_verified() reads lazily over read-only mmap (O(1) extra memory)
+   └── returns only the compact JSON summary to the model
 ```
 
-## Before / After: Same task, different handoff
+Actual control-plane messages exchanged in this run (using [examples/mcp_server.py](examples/mcp_server.py)):
 
-Task: sum `elapsed` (`ms`) across 500 seeded random telemetry rows (`sum_500_random`, expected `2618222`).
-
-**Before — inline JSON objects in prompt (`26,532 B` / `13,350` total tokens / `38.63 s` on `gpt-6.2-sol`):**
-
+**Step 1 output (`218 B` reference; `170,040 B` file stays on disk):**
 ```json
-[
-  {"ts_ns":1700000001,"op":208,"elapsed":7949,"ok":0},
-  {"ts_ns":1700000008,"op":58,"elapsed":8093,"ok":0},
-  {"ts_ns":1700000017,"op":209,"elapsed":8294,"ok":1}
-]
+{"version":1,"path":"runs/run1.bin","schema":[["utc","q","unix_s"],["count","i","items"],["elapsed","i","ms"],["ok","b","bool"]],"rows":10000,"sha256":"86b117adac020eb393160c5ace1cef90b45f7db1e3b0371003bf8a5b751de968"}
 ```
-`... 497 more rows` → model burns `3,328` internal reasoning tokens to return `2618222`.
 
-**After — `agentbuf_ref` in prompt (`209 B` reference in this run / `164` total tokens / `2.31 s` E2E):**
-
+**Step 2 output (`225 B` derived reference; `42,540 B` filtered file stays on disk):**
 ```json
-{"version":1,"path":"runs/timing.bin","schema":[["ts_ns","q","ns"],["op","h","id"],["elapsed","i","ms"],["ok","b","flag"]],"rows":500,"sha256":"124915b9b037ef1c0b55012d09c25d6aed7912ed530bd9ceea5b1c7bfedd4b75"}
+{"version":1,"path":"runs/run1_slow_ok.bin","schema":[["utc","q","unix_s"],["count","i","items"],["elapsed","i","ms"],["ok","b","bool"]],"rows":2500,"sha256":"ca6488a504010f878af559bfd16ead4144364f122053cbb4d8208c4ac27974f1"}
 ```
 
-`producer` → `JSON reference` → `consumer opens shared file, verifies SHA-256 & schema (5.20 ms)` → `2618222`.
+**Step 3 output (returned to the model):**
+```json
+{"rows":2500,"selected_rows":2500,"total_elapsed_ms":937500,"mean_elapsed_ms":375.0,"min_elapsed_ms":251,"max_elapsed_ms":499,"ok_count":2500,"ok_rate":1.0,"sha256_prefix":"ca6488a504010f87"}
+```
 
-> **Where did the data go?** The `Reference` keeps the table out of the prompt, while the receiving tool reads the binary `AGBUF001` payload (`8,540 B` here) from a shared directory (`open_verified`) or a separate byte channel (`read_buffer`).
+> **Where did the data go?** The JSON `Reference` keeps raw rows out of the model prompt or pipe, while the receiving tool reads the binary `AGBUF001` payload directly from a shared local directory (`open_verified`) or a separate byte channel (`read_buffer`).
 
-## Agent benchmark (`gpt-6.2-sol`)
+## Why not just pass a file path?
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/llm-benchmark-dark.svg">
-  <img alt="AgentBuf vs inline CSV and JSON on OpenAI gpt-6.2-sol" src="assets/llm-benchmark-light.svg">
-</picture>
+Passing `/tmp/run1.json` between tools is easy to sketch and easy to break in production. AgentBuf puts a small, fail-closed contract around local file handoffs:
 
-Measured on OpenAI's Responses API (`/v1/responses`, default `reasoning_effort`, commit `16c0048`) across the `realistic` suite (`sum_100_random`, `sum_500_random`, and `silent_unit_drift_100`):
-
-| Arm | Accuracy | Silent `ms`→`us` Trap | Prompt Tokens | Reasoning Tokens | Total Tokens | Mean E2E Latency |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `inline_csv` | 2/3 (66.7%) | 1,000x unit error | 8,597 | 5,027 | 13,665 | 20.57 s |
-| `inline_json_objects` | 2/3 (66.7%) | 1,000x unit error | 14,182 | 4,839 | 19,063 | 19.85 s |
-| **`agentbuf_ref`** | **3/3 (100.0%)** | **Caught (`schema_mismatch`)** | **432** (-95.0% / -97.0%) | **0** | **491** (**-96.4% / -97.4%**) | **2.04 s** (**9.7x–10.1x**) |
-
-- **Why random rows matter**: On synthetic `0..N-1` arithmetic sequences (`default` suite), `gpt-6.2-sol` used closed-form math with `0` reasoning tokens (where `agentbuf_ref` still cut prompt tokens by `94.5%–96.8%`). Realistic irregular telemetry immediately exposes reasoning-token explosion and silent unit drift.
-- **Reproduce & audit**: See [agbuf001-llm-gpt62-sol](benchmarks/reports/agbuf001-llm-gpt62-sol/README.md) and [agent_ablation.py](benchmarks/agent_ablation.py) (`--mode offline` runs locally without an API key; `unittest benchmarks/test_ablations.py` verifies all archived totals).
+- **Catch schema and unit drift between evolving tools**: Suppose the upstream collector refactors a column order, changes an integer width, or switches `elapsed` from milliseconds (`ms`) to microseconds (`us`), while the downstream filter (`min_elapsed_ms=250`) still expects `ms`. With a plain CSV/JSON path, a fast `0.3 ms` (`300 us`) request silently trips the `>= 250` threshold and poisons the summary sent to the model. Because every AgentBuf consumer declares its own `expected_schema` (column names, types, order, and declared units), `open_verified` rejects the mismatch before reading row 0:
+  ```text
+  verification_failed:schema_mismatch
+  detail:column 'elapsed' mismatch (unit expected 'ms', got 'us')
+  ```
+  *(Note: AgentBuf verifies the schema and units declared by the producer against `expected_schema`; it cannot infer physical units if a producer converts values while still labeling them `"ms"`.)*
+- **Block partial writes, corrupted bytes, and `NaN` poisoning**: `publish` writes to a `0o600` temp file, switches it to `0o400`, calls `fsync` (when `sync=True`), and commits exclusively via `os.link` (never overwriting in place). Consumers check the exact derived byte size (`40 + rows * W`), 40-byte `AGBUF001` header, finite IEEE 754 `binary64` values, and full-payload SHA-256.
+- **Prevent path traversal, blocking FIFOs, and `mmap` cleanup races**: Callers pass a trusted `root` independently of the message. `open_verified` walks directories with `O_DIRECTORY | O_NOFOLLOW`, opens with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, checks `S_ISREG`, and maps files >1 MiB read-only; `prune` cleans up aged/excess `AGBUF001` files via unlink-only `dir_fd` calls without truncating open `mmap` handles.
 
 ## Quick start
 
@@ -85,44 +85,9 @@ uv pip install agentbuf
 uv pip install agentbuf agentbuf-native
 ```
 
-### 1. In-memory buffer handoff (`pack_rows` / `read_buffer`)
+### 1. Two-process pipe handoff (no API key needed)
 
-```python
-from agentbuf import dump_ref, pack_rows, read_buffer
-
-# Producer
-schema = (("id", "q", "index"), ("ms", "i", "ms"), ("score", "d", "ratio"))
-rows = [(9007199254740993, 42, -0.0), (-2, 17, 0.5)]
-payload, ref = pack_rows(schema, rows)
-message = dump_ref(ref)  # 178 B JSON
-
-# Consumer: define expected units independently.
-expected = (("id", "q", "index"), ("ms", "i", "ms"), ("score", "d", "ratio"))
-with read_buffer(payload, message, expected_schema=expected) as batch:
-    assert batch[0][0] == 9007199254740993
-    print(f"{len(batch)} rows, {sum(batch.column('ms'))} ms")
-# Output: 2 rows, 59 ms
-```
-
-### 2. Shared files on macOS and Linux (`publish` / `open_verified`)
-
-When producer and consumer share a local directory, only the JSON reference crosses the pipe or agent channel. Each consumer still reads and hashes the full file during verification.
-
-```python
-from tempfile import TemporaryDirectory
-from agentbuf import dump_ref, open_verified, publish
-
-with TemporaryDirectory() as root:
-    message = dump_ref(publish(root, "demo.bin", schema, rows))
-    with open_verified(root, message, expected_schema=expected) as batch:
-        assert sum(batch.column("ms")) == 59
-```
-
-Choose a trusted `root` independently of the message and create parent directories first. `publish` writes an exclusive `0o600` temp file, sets `0o400`, calls `fsync` when `sync=True` (default), and commits via `os.link`. For ephemeral same-host handoffs on high-latency cloud disks, pass `sync=False` (or place `root` on `tmpfs` such as `/dev/shm`) while keeping `0o400`, exclusive hard-link commits, and full consumer verification. Existing targets raise `FileExistsError`; keep files immutable until all readers close their batches.
-
-### 3. Two-process pipe handoff
-
-Pipe [producer.py](examples/producer.py) into [consumer.py](examples/consumer.py). The pipes carry `192 B` (2 rows) and `222 B` (1,000,000 rows, `17,000,040 B` file on disk):
+Pipe [examples/producer.py](examples/producer.py) into [examples/consumer.py](examples/consumer.py). Only the `222 B` JSON reference crosses the pipe while the `17,000,040 B` binary table stays in the shared directory:
 
 ```sh
 root=$(mktemp -d) && mkdir "$root/batches" "$root/runs"
@@ -131,46 +96,98 @@ PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --r
 # Output: 1000000 rows, sum(elapsed)=249500000 ms, sum(ok)=500000
 ```
 
-On verification failure, the consumer exits nonzero and prints only the error code or exception name to stderr. See [test_handoff.py](tests/test_handoff.py) for tampered data, shifted unit, and wrong row count cases.
+On verification failure, the consumer exits nonzero and prints only the error code or exception name to stderr. See [tests/test_handoff.py](tests/test_handoff.py) for corrupted bytes, mismatched units, and wrong row counts.
 
-## Keep MCP warm
+### 2. Shared files on macOS and Linux (`publish` / `open_verified`)
 
-[mcp_server.py](examples/mcp_server.py) is a pure-stdlib resident stdio Model Context Protocol (MCP) JSON-RPC 2.0 server. It calls `agentbuf.preload()` once at startup and exposes five composable tools (`collect_telemetry`, `filter_telemetry`, `summarize_telemetry`, `inspect_workspace`, `prune_workspace`) over a server-owned workspace:
+```python
+from tempfile import TemporaryDirectory
+from agentbuf import dump_ref, open_verified, publish
+
+# Producer
+schema = (("id", "q", "index"), ("ms", "i", "ms"), ("score", "d", "ratio"))
+rows = [(9007199254740993, 42, -0.0), (-2, 17, 0.5)]
+
+with TemporaryDirectory() as root:
+    message = dump_ref(publish(root, "demo.bin", schema, rows))  # 189 B JSON
+
+    # Consumer declares expected_schema and trusted root independently.
+    expected = (("id", "q", "index"), ("ms", "i", "ms"), ("score", "d", "ratio"))
+    with open_verified(root, message, expected_schema=expected) as batch:
+        assert batch[0][0] == 9007199254740993
+        print(f"{len(batch)} rows, {sum(batch.column('ms'))} ms")
+# Output: 2 rows, 59 ms
+```
+
+Create parent directories under `root` before publishing. For ephemeral same-host handoffs on high-latency cloud disks, pass `sync=False` (or place `root` on `tmpfs` such as `/dev/shm`) while keeping `0o400`, exclusive `os.link` commits, and full consumer verification. Existing targets raise `FileExistsError`; keep files unchanged until all readers close their batches.
+
+### 3. In-memory buffer handoff (`pack_rows` / `read_buffer`)
+
+Works on any Python 3.11+ environment (no POSIX filesystem required) when tools exchange bytes over a pipe or separate byte channel:
+
+```python
+from agentbuf import dump_ref, pack_rows, read_buffer
+
+payload, ref = pack_rows(schema, rows)
+message = dump_ref(ref)  # 178 B JSON (path is null)
+
+with read_buffer(payload, message, expected_schema=expected) as batch:
+    assert sum(batch.column("ms")) == 59
+```
+
+### 4. Stdio MCP reference server (`examples/mcp_server.py`)
+
+This repository includes a pure-stdlib resident stdio Model Context Protocol (MCP) JSON-RPC 2.0 reference server in [examples/mcp_server.py](examples/mcp_server.py). It calls `agentbuf.preload()` once at startup and exposes five composable tools (`collect_telemetry`, `filter_telemetry`, `summarize_telemetry`, `inspect_workspace`, `prune_workspace`) over a server-owned local workspace:
 
 ```json
 {
   "mcpServers": {
     "agentbuf": {
       "command": "python3",
-      "args": ["-B", "examples/mcp_server.py", "--no-sync", "--max-workspace-files", "32"]
+      "args": ["-B", "/absolute/path/to/agentbuf/examples/mcp_server.py", "--no-sync", "--max-workspace-files", "32"]
     }
   }
 }
 ```
 
-In a typical round-trip, `collect_telemetry` writes the binary table and returns only a `238–242 B` `Reference` (or server-issued handle) to the model; `filter_telemetry` and `summarize_telemetry` accept that reference, run full `open_verified()` checks, and return only the requested summary.
+- Pass `--root /path/to/workspace` to persist files across sessions, or omit `--no-sync` when per-file `fsync` durability is required.
+- For a standalone one-shot CLI demo (comparing reference bytes vs. equivalent inline JSON and testing an upstream `ms` → `us` schema mismatch), run:
+  ```sh
+  PYTHONPATH=src uv --no-cache run --no-project python -B examples/mcp_tools.py --rows 10000
+  PYTHONPATH=src uv --no-cache run --no-project python -B examples/mcp_tools.py --rows 10000 --tamper-unit
+  ```
 
-On Linux Azure `AMD EPYC 7763` (`native-nosync`, [agbuf001-linux-mcp](benchmarks/reports/agbuf001-linux-mcp/README.md)), keeping the MCP server resident removes Python startup and import overhead across every scale:
+### Integrating your own two tools (ownership checklist)
 
-| Rows | Cold two-process MCP | Resident MCP (`mcp_server.py`) | Speedup |
-| ---: | ---: | ---: | ---: |
-| 100 | 287.919 ms | 0.693 ms | **415.47x** |
-| 10,000 | 290.068 ms | 3.370 ms | **86.07x** (85.87x median) |
-| 100,000 | 312.607 ms | 26.606 ms | **11.75x** |
-| 1,000,000 | 540.916 ms | 252.750 ms | **2.14x** |
+1. The deployment/runtime creates a trusted local `root` directory (never derive `root` from model output).
+2. Tool A calls `publish(root, rel_path, schema, rows)` and returns `dump_ref(ref)` instead of raw rows.
+3. The orchestrator passes that `Reference` to Tool B without letting the model rewrite paths, schema, or digests.
+4. Tool B hardcodes or loads its own `expected_schema`, calls `open_verified(root, ref, expected_schema=...)`, and returns either a new derived `Reference` or the final compact summary.
+5. The deployment owner cleans up aged or excess files via session temp dirs or `prune(root, ...)` once downstream consumers finish.
 
-*(Pass `--root /path/to/workspace` to persist files across sessions, omit `--no-sync` when per-file `fsync` durability is required, or run [mcp_tools.py](examples/mcp_tools.py) with `--tamper-unit` for a one-shot `ms` → `us` interception demo.)*
+## When NOT to use AgentBuf
 
-## 1M-row performance
+- **Tool 1 already knows the summary needed next**: return the summary directly instead of handing off raw rows.
+- **Same Python process**: pass lists, tuples, arrays, or iterators directly in memory.
+- **Small tables (<100 rows) or plain text**: JSON is simpler and faster (`37.13 ms` vs. `51.09 ms` at 100 rows in our macOS two-process benchmark).
+- **Vectorized analytics over millions of values**: use Apache Arrow IPC or Parquet to avoid Python per-row loops (`0.176–0.201 ms` Arrow column sum at 1M rows vs. `54.369 ms` Python `sum()`).
+- **Variable-length strings, nested objects, or cross-language RPC**: use Protobuf or JSON.
+- **Cross-host shared paths**: `open_verified` expects a shared local filesystem (`root`); across hosts, transfer the `AGBUF001` bytes out-of-band and verify with `read_buffer`.
+
+## Benchmarks and limits
+
+All archived benchmarks include raw data, host metadata, `SHA256SUMS`, and pure-stdlib audit tests (`unittest discover -s benchmarks`). Reference bytes, binary file/payload bytes, and process peak RSS (`MiB`) are always reported separately.
+
+### 1M-row two-process file handoff (`Apple M4 Pro`)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/handoff-1m-dark.svg">
   <img alt="1M-Row Two-Process Handoff Latency and Consumer Peak RSS on Apple M4 Pro" src="assets/handoff-1m-light.svg">
 </picture>
 
-Measured on the 4-column integer timing workload (`Apple M4 Pro`, `macOS 27.3` arm64, `CPython 3.14.3`, 10 trials per cell, uncompressed payloads, full consumer validation). See [agbuf001-cross-format](benchmarks/reports/agbuf001-cross-format/README.md) and [benchmarks/README.md](benchmarks/README.md) for methodology, Linux CI runs, `mincore` residency checks, durability (`sync=False` vs `/dev/shm`), and stage-level breakdowns.
+Measured on the 4-column integer timing workload (`Apple M4 Pro`, `macOS 27.3` arm64, `CPython 3.14.3`, 10 trials per cell, uncompressed payloads, full consumer validation; see [agbuf001-cross-format](benchmarks/reports/agbuf001-cross-format/README.md) and [benchmarks/README.md](benchmarks/README.md) for stage breakdowns, Linux CI runs, and `mincore` page-residency checks):
 
-| Format | Runtime deps | 1M file / ref size | 100k in-memory (pack+verify+sum) | 1M two-process handoff | Consumer RSS (1M) | Built-in schema, unit, & SHA-256 |
+| Format | Runtime deps | 1M file / pipe ref size | 100k in-memory (pack+verify+sum) | 1M two-process handoff | Consumer peak RSS (1M) | Built-in schema, unit, & SHA-256 |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
 | **AgentBuf (pure Python)** | Python stdlib only | 17,000,040 B / 222 B | 18.295 ms | 414.74 ms | 43.2 MiB | Yes (`schema_mismatch`, `digest_mismatch`, finite `d`) |
 | **AgentBuf (auto native)** | Python stdlib + optional C++23 | 17,000,040 B / 222 B | **9.489 ms** | **310.47 ms** | 43.2 MiB | Yes (`schema_mismatch`, `digest_mismatch`, finite `d`) |
@@ -180,7 +197,12 @@ Measured on the 4-column integer timing workload (`Apple M4 Pro`, `macOS 27.3` a
 | Protobuf | Third-party + codegen | 961,616 B + 208 B (100k small) | 44.174 ms | — | 85.3 MiB (100k mem) | Custom envelope required |
 | Apache Arrow IPC | Third-party native (`pyarrow`) | 17,035,712 B / 222 B | 40.124 ms | 660.95 ms | 84.3 MiB | Custom envelope required |
 
-**When not to use AgentBuf**: for small text summaries or fewer than 100 rows, plain JSON finishes faster (`37.13 ms` vs. `51.09 ms` at 100 rows on macOS). If downstream code runs vectorized NumPy or Arrow kernels across millions of values, Arrow IPC avoids Python per-row loops (`0.176–0.201 ms` column sum at 1M rows vs. `54.369 ms` Python `sum()`). If you need cross-language RPC with variable-length strings or optional fields, use Protobuf.
+### Additional archived reports
+
+- **Resident vs. cold stdio MCP server** ([agbuf001-linux-mcp](benchmarks/reports/agbuf001-linux-mcp/README.md), Azure Linux `AMD EPYC 7763`, `native-nosync`): Keeping `examples/mcp_server.py` resident eliminates repeated Python process startup and import overhead (`0.693 ms` resident vs. `287.919 ms` cold two-process spawn at 100 rows; `3.370 ms` vs. `289.373 ms` at 10k; `26.606 ms` vs. `312.653 ms` at 100k; `252.750 ms` vs. `541.528 ms` at 1M), while control-plane references stay `238–242 B` (`1,163–1,194 B` full two-call JSON-RPC wire) as binary payloads grow from `1,740 B` to `17,000,040 B`.
+- **Publish durability & `tmpfs` (`/dev/shm`)** ([agbuf001-linux-durability](benchmarks/reports/agbuf001-linux-durability/README.md), AWS Linux `Intel Xeon 6975P-C`): Same-host paired `sync=True` vs. `sync=False` across `ext4` and `/dev/shm`.
+- **Offline context & adversarial suite** ([agbuf001-ablation](benchmarks/reports/agbuf001-ablation/README.md)): Context-size matrix (`10–1M` rows), 24 defined adversarial cases (24/24 expected fail-closed outcomes for AgentBuf), and `publish()`/`open_verified()` stage breakdowns. Reproducible locally without an API key via `benchmarks/agent_ablation.py --mode offline`.
+- **Archived LLM workflow case study** ([agbuf001-llm-gpt62-sol](benchmarks/reports/agbuf001-llm-gpt62-sol/README.md)): One-trial-per-task OpenAI `gpt-6.2-sol` case study comparing inline-table prompts against tool-side processing over references (documents end-to-end execution path differences and why synthetic `0..N-1` tasks behave differently from irregular telemetry; does not isolate AgentBuf's wire encoding alone).
 
 ## Format, verification, and limits
 
@@ -192,7 +214,7 @@ Every JSON reference has exactly five keys: `version` (`1`), `path` (`null` for 
 | `d` | Finite IEEE 754 `binary64` | 8 |
 
 - **Strict value domain**: Integer columns require exact `int` in range; `d` columns accept finite `float` or an `int` where `float(v) == v`. Signed zero (`-0.0`) and subnormals (`5e-324`) are preserved; `bool`, numeric subclasses, `None`, `NaN`, and `±Infinity` are rejected on both encoding and decoding.
-- **9-step verification pipeline**: `read_buffer` and `open_verified` check caller inputs, `expected_schema`, `parse_ref` (no BOMs, duplicate keys, or `NaN`/`Infinity`), `path` match, `ref.schema == expected_schema`, derived byte count (`40 + rows * W`), regular-file / size check, 40-byte `AGBUF001` header (`b"AGBUF001" + schema_sha256`), and a single chunked scan for SHA-256 and finite doubles (`IntegrityError("digest_mismatch")` takes precedence over `ValueDomainError("nonfinite_double")`). In adversarial testing, AgentBuf rejected **24/24** malformed inputs (vs. `3/16` naive CSV, `2/16` naive JSON, `2/8` naive ref-JSON).
+- **9-step verification pipeline**: `read_buffer` and `open_verified` check caller inputs, `expected_schema`, `parse_ref` (no BOMs, duplicate keys, or `NaN`/`Infinity`), `path` match, `ref.schema == expected_schema`, derived byte count (`40 + rows * W`), regular-file / size check, 40-byte `AGBUF001` header (`b"AGBUF001" + schema_sha256`), and a single chunked scan for SHA-256 and finite doubles (`IntegrityError("digest_mismatch")` takes precedence over `ValueDomainError("nonfinite_double")`).
 - **Trust boundary**: SHA-256 detects tampering relative to a trusted reference, not sender identity. If an attacker can replace both the file and the reference, authenticate the sender out of band. Keep shared files unchanged while any reader holds an open `Batch`.
 - **Defaults & non-goals**: Memory batches default to 8 MiB (`pack_rows` / `read_buffer`), `parse_ref` defaults to 128 KiB, `open_verified` defaults to 256 MiB (files >1 MiB use read-only `mmap`). Non-goals: variable-length strings, nested objects, built-in compression, network transport, and out-of-band sender auth. Model missing values with an explicit validity flag column such as `("score_valid", "b", "flag")`.
 
@@ -228,13 +250,13 @@ Manage `Batch` instances with `with`. Both `agentbuf` and `agentbuf-native` ship
   uv build --no-build-isolation --wheel --out-dir dist native
   ```
   With `agentbuf-native` installed, batches up to `16,384` rows stay on pure Python to avoid `dlopen` latency on short calls; larger batches lazy-load `_native`, or call `agentbuf.preload()` once at worker startup. [CI](.github/workflows/ci.yml) runs across CPython 3.11–3.15 on macOS and Linux.
-- **Formal & differential assurance** ([verification/README.md](verification/README.md)): Zero test/solver dependencies ship in the wheels. The `verification/` suite provides Z3 SMT protocol proofs (`formal_proofs.py`), Hypothesis pure-vs-native differential tests (`test_properties.py`), and ASan/UBSan + C++23 fuzzing (`run_sanitizers.py`, `fuzz_native.cpp`).
-- **Supply-chain provenance** ([SECURITY.md](SECURITY.md)): Releases publish from SSH-signed Git tags via keyless OIDC Trusted Publishing with PyPI PEP 740 Sigstore attestations (`uvx pypi-attestations verify pypi --repository https://github.com/philxchen/agentbuf pypi:agentbuf-0.2.0-py3-none-any.whl`) and GitHub SLSA Build Provenance (`gh attestation verify agentbuf-*.whl --repo philxchen/agentbuf`).
+- **Formal & differential assurance** ([verification/README.md](verification/README.md)): Zero test/solver dependencies ship in the wheels. The `verification/` suite provides Z3 SMT protocol model proofs (`formal_proofs.py`), Hypothesis pure-vs-native differential tests (`test_properties.py`), and ASan/UBSan + C++23 fuzzing (`run_sanitizers.py`, `fuzz_native.cpp`).
+- **Supply-chain provenance** ([SECURITY.md](SECURITY.md)): Releases publish from SSH-signed Git tags via keyless OIDC Trusted Publishing with PyPI PEP 740 Sigstore attestations (`uvx pypi-attestations verify pypi --repository https://github.com/philxchen/agentbuf pypi:agentbuf-0.2.1-py3-none-any.whl`) and GitHub SLSA Build Provenance (`gh attestation verify agentbuf-*.whl --repo philxchen/agentbuf`).
 
 ## FAQ
 
 **Why not use `pickle`, JSON, or CSV?**
-`pickle` executes arbitrary code during deserialization. JSON and CSV lack wire width checks, unit enforcement, and SHA-256 verification, and push 1M-row consumer RSS to `236.9–384.6 MiB` vs. `43.2 MiB` for AgentBuf.
+`pickle` executes arbitrary code during deserialization. JSON and CSV lack wire width checks, declared unit enforcement, and SHA-256 verification, and push 1M-row consumer peak RSS to `236.9–384.6 MiB` vs. `43.2 MiB` for AgentBuf in our macOS benchmark.
 
 **How do I represent missing values or `NaN`?**
 `d` columns reject `NaN` and `±Infinity` on both encoding and decoding (`ValueDomainError`). Add a validity flag column such as `("score_valid", "b", "flag")` and filter placeholder rows before aggregating.
@@ -244,4 +266,4 @@ Callers pass a trusted `root` independently of the message. `open_verified` spli
 
 ## License
 
-Licensed under the [Apache License 2.0](LICENSE). · [Changelog](CHANGELOG.md)
+Licensed under the [Apache License 2.0](LICENSE). · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
