@@ -145,13 +145,14 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist
+          skip-existing: true
 
   publish-agentbuf-native:
     name: Publish agentbuf-native to PyPI
     if: github.event_name == 'release' || inputs.publish_to_pypi
     needs: [agentbuf-dist, native-sdist, native-wheels]
     runs-on: ubuntu-latest
-    environment: pypi
+    environment: pypi-native
     permissions:
       id-token: write
     steps:
@@ -163,3 +164,4 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist-native
+          skip-existing: true
