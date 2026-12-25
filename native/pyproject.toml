@@ -5,7 +5,7 @@ backend-path = ["."]
 
 [project]
 name = "agentbuf-native"
-version = "0.2.0"
+version = "0.2.1"
 description = "Optional C++23 native accelerator for AgentBuf fixed-width numeric table packing, double validation, and iterative reads."
 readme = "README.md"
 license = "Apache-2.0"
