@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="128" height="128" alt="AgentBuf logo">
+<img src="https://raw.githubusercontent.com/philxchen/agentbuf/main/assets/logo.svg" width="128" height="128" alt="AgentBuf logo">
 
 # AgentBuf
 
