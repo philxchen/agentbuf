@@ -109,9 +109,9 @@ jobs:
           version: "0.14.0"
           enable-cache: true
       - name: Run Z3 formal proofs and negative mutations
-        run: uv run --python 3.14 --script verification/formal_proofs.py --require-native
+        run: uv run --python 3.14 --frozen --script verification/formal_proofs.py --require-native
       - name: Run Hypothesis differential and closed-registry properties
-        run: uv run --python 3.14 --script verification/test_properties.py --examples 200 --require-native
+        run: uv run --python 3.14 --frozen --script verification/test_properties.py --examples 200 --require-native
       - name: Run ASan/UBSan extension tests and C++23 kernel fuzzer
         run: uv run --no-project --python 3.14 python -B verification/run_sanitizers.py --fuzz-iters 50000
       - name: Audit wheel isolation and zero runtime dependencies
