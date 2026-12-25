@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 488" width="840" height="488" role="img" aria-label="1M-Row Two-Process Handoff Latency and Consumer Peak RSS">
+  <rect width="840" height="488" rx="12" fill="#0F172A" stroke="#334155" stroke-width="1"/>
+  <text x="28" y="38" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="18" font-weight="700" fill="#F8FAFC">1M-Row Two-Process Handoff: Latency &amp; Peak RSS</text>
+  <text x="28" y="60" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" fill="#94A3B8">Apple M4 Pro, macOS 27.3 arm64, CPython 3.14.3, 4-col timing workload, uncompressed, full validation (lower is better)</text>
+  <rect x="24" y="78" width="792" height="202" rx="8" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+  <text x="40" y="101" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="13.5" font-weight="600" fill="#F8FAFC">End-to-End Two-Process Handoff Wall Time (ms)</text>
+  <rect x="650" y="85" width="150" height="22" rx="11" fill="#082F49"/>
+  <text x="725" y="100" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="700" fill="#7DD3FC">5.2x faster vs JSON obj</text>
+  <text x="40" y="131" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="700" fill="#E2E8F0">AgentBuf (auto native)</text>
+  <rect x="220" y="118" width="92" height="17" rx="4" fill="#00B8E6"/>
+  <text x="320" y="131" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="700" fill="#E2E8F0">310.47 ms</text>
+  <text x="40" y="157" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="700" fill="#E2E8F0">AgentBuf (pure Python)</text>
+  <rect x="220" y="144" width="123" height="17" rx="4" fill="#38BDF8"/>
+  <text x="351" y="157" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="700" fill="#E2E8F0">414.74 ms</text>
+  <text x="40" y="183" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#E2E8F0">Apache Arrow IPC</text>
+  <rect x="220" y="170" width="195" height="17" rx="4" fill="#475569"/>
+  <text x="423" y="183" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#E2E8F0">660.95 ms</text>
+  <text x="40" y="209" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#E2E8F0">MessagePack</text>
+  <rect x="220" y="196" width="266" height="17" rx="4" fill="#475569"/>
+  <text x="494" y="209" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#E2E8F0">900.40 ms</text>
+  <text x="40" y="235" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#E2E8F0">JSON row array</text>
+  <rect x="220" y="222" width="316" height="17" rx="4" fill="#64748B"/>
+  <text x="544" y="235" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#E2E8F0">1,067.96 ms</text>
+  <text x="40" y="261" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#E2E8F0">JSON object array</text>
+  <rect x="220" y="248" width="480" height="17" rx="4" fill="#64748B"/>
+  <text x="708" y="261" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#E2E8F0">1,624.11 ms</text>
+  <rect x="24" y="292" width="792" height="178" rx="8" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+  <text x="40" y="315" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="13.5" font-weight="600" fill="#F8FAFC">Consumer Peak RSS at 1M Rows (MiB)</text>
+  <rect x="650" y="299" width="150" height="22" rx="11" fill="#082F49"/>
+  <text x="725" y="314" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="11.5" font-weight="700" fill="#7DD3FC">8.9x less RAM vs JSON</text>
+  <text x="40" y="345" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="700" fill="#E2E8F0">AgentBuf (native &amp; pure)</text>
+  <rect x="220" y="332" width="54" height="17" rx="4" fill="#00B8E6"/>
+  <text x="282" y="345" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="700" fill="#E2E8F0">43.2 MiB (mmap)</text>
+  <text x="40" y="371" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#E2E8F0">Apache Arrow IPC</text>
+  <rect x="220" y="358" width="105" height="17" rx="4" fill="#475569"/>
+  <text x="333" y="371" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#E2E8F0">84.3 MiB</text>
+  <text x="40" y="397" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#E2E8F0">MessagePack</text>
+  <rect x="220" y="384" width="246" height="17" rx="4" fill="#475569"/>
+  <text x="474" y="397" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#E2E8F0">197.5 MiB</text>
+  <text x="40" y="423" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#E2E8F0">JSON row array</text>
+  <rect x="220" y="410" width="296" height="17" rx="4" fill="#64748B"/>
+  <text x="524" y="423" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#E2E8F0">236.9 MiB</text>
+  <text x="40" y="449" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#E2E8F0">JSON object array</text>
+  <rect x="220" y="436" width="480" height="17" rx="4" fill="#64748B"/>
+  <text x="708" y="449" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" font-size="12" font-weight="500" fill="#E2E8F0">384.6 MiB</text>
+</svg>
