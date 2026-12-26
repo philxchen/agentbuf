@@ -32,6 +32,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
@@ -750,9 +751,17 @@ def _llm_request(
     t0 = time.perf_counter_ns()
     if provider == "openai":
         root_url = (base_url or "https://api.openai.com/v1").rstrip("/")
+        root_host = (urllib.parse.urlparse(root_url).hostname or "").lower()
         use_responses = (
             openai_api == "responses"
-            or (openai_api == "auto" and (not base_url or "api.openai.com" in root_url))
+            or (
+                openai_api == "auto"
+                and (
+                    not base_url
+                    or root_host == "api.openai.com"
+                    or root_host.endswith(".api.openai.com")
+                )
+            )
         )
         headers = {
             "Content-Type": "application/json",
