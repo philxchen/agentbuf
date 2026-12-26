@@ -12,7 +12,7 @@
 [![Zero Runtime Deps](https://img.shields.io/badge/dependencies-zero%20%28stdlib%29-00B8E6)](pyproject.toml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-0F172A)](LICENSE)
 
-English · [简体中文](README.zh-CN.md) · [Wire Protocol (`AGBUF001`)](PROTOCOL.md) · [Native C++23](native/README.md) · [Benchmarks](benchmarks/README.md) · [Verification](verification/README.md) · [Security](SECURITY.md) · [Examples](examples/)
+English · [简体中文](README.zh-CN.md) · [Wire Protocol (`AGBUF001`)](PROTOCOL.md) · [Cookbook](docs/cookbook.md) · [`llms.txt`](llms.txt) · [Native C++23](native/README.md) · [Benchmarks](benchmarks/README.md) · [Verification](verification/README.md) · [Security](SECURITY.md) · [Examples](examples/)
 
 </div>
 
@@ -123,7 +123,7 @@ Create parent directories under `root` before publishing. For ephemeral same-hos
 
 ### 3. In-memory buffer handoff (`pack_rows` / `read_buffer`)
 
-Works on any Python 3.11+ environment (no POSIX filesystem required) when tools exchange bytes over a pipe or separate byte channel:
+Works on any Python 3.11+ environment (including Windows; no POSIX filesystem required) when tools exchange bytes over a pipe or separate byte channel:
 
 ```python
 from agentbuf import dump_ref, pack_rows, read_buffer
@@ -237,6 +237,7 @@ Manage `Batch` instances with `with`. Both `agentbuf` and `agentbuf-native` ship
 
 ## Verification, build, and supply chain
 
+- **CLI inspection & verification**: `python -m agentbuf inspect <file.bin>` and `python -m agentbuf verify <root> <ref.json> --schema <json>` (see [docs/cookbook.md](docs/cookbook.md), [llms.txt](llms.txt), and [skills/agentbuf-integration/SKILL.md](skills/agentbuf-integration/SKILL.md)).
 - **Standard-library test suite & resource checks**:
   ```sh
   PYTHONPATH=src uv --no-cache run --no-project python -B -m unittest discover -s tests -v

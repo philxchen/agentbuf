@@ -40,6 +40,12 @@ SERVER_NAME = "agentbuf-mcp"
 SERVER_VERSION = "0.2.1"
 SUPPORTED_PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL = "2025-03-26"
+SERVER_INSTRUCTIONS = (
+    "AgentBuf passes numeric tables by verified Reference instead of raw rows. "
+    "Pass the 5-key Reference (or 'runs/<batch_id>.bin' handle) verbatim to downstream tools; "
+    "never edit path, schema, rows, or sha256, and never read .bin files with generic file tools. "
+    "If a tool returns verification_failed:*, stop and report the mismatch instead of guessing."
+)
 MAX_RPC_BYTES = 262_144
 _REF_KEYS = frozenset(("version", "path", "schema", "rows", "sha256"))
 _MAX_CACHED_REFS = 4096
@@ -540,6 +546,7 @@ class AgentBufMCPServer:
                     "protocolVersion": req_ver if req_ver in SUPPORTED_PROTOCOLS else DEFAULT_PROTOCOL,
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+                    "instructions": SERVER_INSTRUCTIONS,
                 },
             )
         if method == "ping":

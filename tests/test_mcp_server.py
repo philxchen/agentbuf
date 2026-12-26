@@ -105,6 +105,7 @@ class MCPServerTests(unittest.TestCase):
                 )
                 self.assertEqual(init["result"]["protocolVersion"], "2025-03-26")
                 self.assertEqual(init["result"]["serverInfo"]["name"], "agentbuf-mcp")
+                self.assertIn("Reference", init["result"]["instructions"])
 
                 # Notification must not emit a response.
                 client.notify("notifications/initialized")

@@ -1,0 +1,41 @@
+# AgentBuf (`AGBUF001` / `version: 1`)
+
+> Zero-dependency Python 3.11+ library for passing fixed-width numeric tables between local Python tools and AI agents by verified 5-key JSON `Reference` instead of pasting raw rows into prompts.
+
+## When to Use vs. Not Use
+
+- **Use AgentBuf** when Tool A produces a fixed-width numeric table (`>= 100` rows) and Tool B needs the original rows later (e.g. user/agent chooses filter thresholds after collection).
+- **Do NOT use AgentBuf** if Tool A already knows the final summary, if both tools run in the same Python process, for `< 100` rows, for variable-length strings/nested JSON, or for vectorized analytics (use Arrow IPC / Parquet).
+- **Platform boundary**: `pack_rows` / `read_buffer` work on any Python 3.11+ platform; `publish` / `open_verified` / `prune` require a local POSIX filesystem (macOS / Linux).
+
+## Core API (`from agentbuf import ...`)
+
+- `publish(root, rel_path, schema, rows, *, sync=True) -> Reference`: Streams rows to a `0o400` immutable `AGBUF001` file under `root` via exclusive `os.link`. Raises `FileExistsError` on collision.
+- `open_verified(root, ref, *, expected_schema, max_bytes=268_435_456) -> Batch`: Verifies path safety (`O_DIRECTORY | O_NOFOLLOW`, `O_NONBLOCK`, `S_ISREG`), `expected_schema`, exact byte size (`40 + rows * W`), 40-byte `AGBUF001` header, finite `binary64` floats, and full SHA-256 before reading row 0. Use with `with`.
+- `pack_rows(schema, rows, *, max_bytes=8_388_608) -> tuple[bytes, Reference]`: In-memory buffer handoff (`path=None`).
+- `read_buffer(payload, ref, *, expected_schema, max_bytes=8_388_608) -> Batch`: Verifies `bytes` against a `Reference` or raw JSON `str`/`bytes` (plain `dict` raises `TypeError`).
+- `prune(root, directory=None, *, max_age_s=None, max_bytes=None, max_files=None, orphan_age_s=None) -> PruneResult`: Unlinks aged/excess `AGBUF001` files safely without truncating active `mmap` handles.
+- `dump_ref(ref) -> str` / `parse_ref(raw, *, max_ref_bytes=131_072) -> Reference`
+- `preload(*, required=False) -> bool`: Eagerly loads optional `agentbuf-native` C++23 extension in long-lived workers.
+- `Batch` access: `len(batch)`, `batch[i]`, `batch[start:stop]`, `batch.column(name)`, `batch.scan(columns=None)`.
+
+## Wire Schema & Strict Value Domain
+
+- Schema: 1 to 256 `(name, type_code, unit)` triples (`tuple` or `list`).
+- Type codes: `"b"` (int8), `"h"` (int16), `"i"` (int32), `"q"` (int64), `"d"` (finite IEEE 754 `binary64`).
+- Strict values: integer columns require exact `int` in range; `"d"` rejects `NaN`, `±Infinity`, `bool`, `None`, and numeric subclasses (`-0.0` and subnormals are preserved). Represent missing values with an explicit validity column such as `("score_valid", "b", "flag")`.
+
+## Non-Negotiable Integration Rules
+
+1. **Consumer owns `expected_schema`**: Never trust `ref.schema` blindly; hardcode or load `expected_schema` independently in the consumer.
+2. **Deployment owns `root`**: Never derive `root` from model output or untrusted input.
+3. **Always use `with open_verified(...)` / `with read_buffer(...)`**: Close `Batch` handles promptly so `mmap` resources are released.
+4. **Never mutate or overwrite published files**: Always publish derived results to a new path.
+5. **Handle `AgentBufError` fail-closed**: Surface `.code` (one of the 31 closed codes in `PROTOCOL.md`) and stop; do not retry with relaxed checks.
+
+## CLI & Docs
+
+- Inspect / verify locally: `python -m agentbuf inspect <file.bin>` and `python -m agentbuf verify <root> <ref.json> --schema '<json>'`
+- Canonical spec: `PROTOCOL.md`
+- Integration cookbook & troubleshooting: `docs/cookbook.md`
+- MCP reference server: `examples/mcp_server.py`
