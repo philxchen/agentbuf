@@ -12,7 +12,7 @@
 [![Zero Runtime Deps](https://img.shields.io/badge/dependencies-zero%20%28stdlib%29-00B8E6)](pyproject.toml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-0F172A)](LICENSE)
 
-[English](README.md) · 简体中文 · [线协议规范 (`AGBUF001`)](PROTOCOL.md) · [原生加速包](native/README.md) · [性能基准](benchmarks/README.zh-CN.md) · [验证与保障](verification/README.zh-CN.md) · [安全策略](SECURITY.md) · [示例代码](examples/)
+[English](README.md) · 简体中文 · [线协议规范 (`AGBUF001`)](PROTOCOL.md) · [集成指南](docs/cookbook.md) · [`llms.txt`](llms.txt) · [原生加速包](native/README.md) · [性能基准](benchmarks/README.zh-CN.md) · [验证与保障](verification/README.zh-CN.md) · [安全策略](SECURITY.md) · [示例代码](examples/)
 
 </div>
 
@@ -123,7 +123,7 @@ with TemporaryDirectory() as root:
 
 ### 3. 内存缓冲交接（`pack_rows` / `read_buffer`）
 
-不依赖 POSIX 文件系统，适用于任意 Python 3.11+ 环境或独立字节通道：
+不依赖 POSIX 文件系统，适用于任意 Python 3.11+ 环境（含 Windows）或独立字节通道：
 
 ```python
 from agentbuf import dump_ref, pack_rows, read_buffer
@@ -237,6 +237,7 @@ JSON 引用固定只有 5 个键：`version`（`1`）、`path`（内存批次为
 
 ## 测试、构建与供应链验签
 
+- **CLI 诊断与校验**：`python -m agentbuf inspect <file.bin>` 与 `python -m agentbuf verify <root> <ref.json> --schema <json>`（集成配方、排障手册与 AI 接入规范见 [docs/cookbook.md](docs/cookbook.md)、[llms.txt](llms.txt) 与 [skills/agentbuf-integration/SKILL.md](skills/agentbuf-integration/SKILL.md)）。
 - **纯标准库测试与 3 项资源边界检查**：
   ```sh
   PYTHONPATH=src uv --no-cache run --no-project python -B -m unittest discover -s tests -v
