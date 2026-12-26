@@ -16,7 +16,7 @@
 
 </div>
 
-当上游 Python 工具采集了一张数值表（请求耗时、传感器采样、压测指标），而下游工具仍需要读取原始行——例如筛选窗口或阈值是在采集之后才由用户或模型决定的——模型只负责决定下一步，不需要替两个工具搬运成千上万行原始数据。
+当上游 Python 工具采集了一张数值表（请求耗时、金融行情、传感器采样、评测指标），而下游工具仍需要读取原始行——例如筛选窗口或阈值是在采集之后才由用户或模型决定的——模型只负责决定下一步，不需要替两个工具搬运成千上万行原始数据。
 
 AgentBuf 将不可变的小端定长二进制表（`AGBUF001`）写入同机共享目录，只通过控制面传递一条紧凑的 5 键 JSON `Reference`。接收工具以只读方式打开文件，按自己独立声明的 `expected_schema` 核对列名、类型、顺序、声明单位、字节长度、IEEE 754 浮点有限性与全量 SHA-256 摘要后，才允许读取第一行。核心包 `agentbuf` 仅依赖 Python 3.11+ 标准库（`dependencies = []`），另提供可选 C++23 加速包 `agentbuf-native` 及位于 [examples/mcp_server.py](examples/mcp_server.py) 的纯标准库常驻 stdio MCP 参考服务。
 
@@ -24,24 +24,12 @@ AgentBuf 将不可变的小端定长二进制表（`AGBUF001`）写入同机共�
 
 ## 工作流程：`collect → filter → summarize`
 
-以一条典型的多步遥测排查链路为例：上游采集工具事先不知道后续筛选条件（例如之后才决定「只保留成功且耗时 `>= 250 ms` 的请求，再计算均值」），因此不能在第一步提前聚合：
+大模型只负责调度下一步调用哪个工具；真正打开本地二进制表并执行筛选、切片、统计等任意计算的是你写的下游 Python 工具。下面用请求耗时演示这一模式（[examples/mcp_server.py](examples/mcp_server.py)）；`agentbuf` 核心库本身与业务无关，任何定长数值表都可以按同样方式交接。
 
-```text
-1. collect_telemetry(rows=10_000)
-   ├── 写入 170,040 B 不可变文件（runs/run1.bin，0o400，os.link）
-   └── 仅向 Agent / MCP 控制面返回 218 B JSON Reference
-           │
-           ▼
-2. filter_telemetry(reference, min_elapsed_ms=250, only_ok=True)
-   ├── open_verified() 核验 expected_schema、POSIX 路径、浮点有限性与 SHA-256
-   ├── O(1) 内存流式筛选出 2,500 行，写出新不可变文件（runs/run1_slow_ok.bin，42,540 B）
-   └── 仅返回 225 B 派生 Reference（原始行不进入模型 Prompt）
-           │
-           ▼
-3. summarize_telemetry(derived_reference)
-   ├── open_verified() 基于只读 mmap 惰性扫描（O(1) 额外内存）
-   └── 只向模型返回紧凑 JSON 汇总结果
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/workflow-dark.svg">
+  <img alt="AgentBuf 控制面与数据面分离工作流程：采集、筛选与汇总" src="assets/workflow-light.svg">
+</picture>
 
 使用 [examples/mcp_server.py](examples/mcp_server.py) 实际运行得到的控制面消息：
 
@@ -85,20 +73,7 @@ uv pip install agentbuf
 uv pip install agentbuf agentbuf-native
 ```
 
-### 1. 双进程管道交接（无需 API Key，立即复现）
-
-将 [examples/producer.py](examples/producer.py) 经管道连到 [examples/consumer.py](examples/consumer.py)。管道中只传输 `222 B` JSON 引用，`17,000,040 B` 二进制表留在共享目录：
-
-```sh
-root=$(mktemp -d) && mkdir "$root/batches" "$root/runs"
-PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --root "$root" --million |
-  PYTHONPATH=src uv --no-cache run --no-project python -B examples/consumer.py --root "$root" --million
-# Output: 1000000 rows, sum(elapsed)=249500000 ms, sum(ok)=500000
-```
-
-验收失败时，消费者以非零状态码退出，并仅向 `stderr` 输出错误码或异常名。数据篡改、单位错配与行数不符等负例见 [tests/test_handoff.py](tests/test_handoff.py)。
-
-### 2. macOS / Linux 共享文件交接（`publish` / `open_verified`）
+### 1. macOS / Linux 共享文件交接（`publish` / `open_verified`）
 
 ```python
 from tempfile import TemporaryDirectory
@@ -109,7 +84,7 @@ schema = (("id", "q", "index"), ("ms", "i", "ms"), ("score", "d", "ratio"))
 rows = [(9007199254740993, 42, -0.0), (-2, 17, 0.5)]
 
 with TemporaryDirectory() as root:
-    message = dump_ref(publish(root, "demo.bin", schema, rows))  # 189 B JSON
+    message = dump_ref(publish(root, "demo.bin", schema, rows))  # 184 B JSON
 
     # 消费者独立提供可信 root 与 expected_schema
     expected = (("id", "q", "index"), ("ms", "i", "ms"), ("score", "d", "ratio"))
@@ -121,21 +96,37 @@ with TemporaryDirectory() as root:
 
 发布前需先创建 `root` 下的父目录。在高延迟云盘上执行同机临时交接时，可传 `sync=False`（或将 `root` 放在 `/dev/shm` 等 `tmpfs`），仍保留 `0o400`、排他硬链接提交与完整消费端校验。目标已存在时抛 `FileExistsError`；在所有读者关闭 `Batch` 前请保持文件不变。
 
-### 3. 内存缓冲交接（`pack_rows` / `read_buffer`）
+### 2. 内存缓冲交接（`pack_rows` / `read_buffer`）
 
 不依赖 POSIX 文件系统，适用于任意 Python 3.11+ 环境（含 Windows）或独立字节通道：
 
 ```python
 from agentbuf import dump_ref, pack_rows, read_buffer
 
+schema = (("id", "q", "index"), ("ms", "i", "ms"), ("score", "d", "ratio"))
+rows = [(9007199254740993, 42, -0.0), (-2, 17, 0.5)]
 payload, ref = pack_rows(schema, rows)
 message = dump_ref(ref)  # 178 B JSON（path 为 null）
 
+expected = (("id", "q", "index"), ("ms", "i", "ms"), ("score", "d", "ratio"))
 with read_buffer(payload, message, expected_schema=expected) as batch:
     assert sum(batch.column("ms")) == 59
 ```
 
-### 4. 常驻 stdio MCP 参考服务（`examples/mcp_server.py`）
+### 3. 双进程管道交接（克隆仓库后运行）
+
+在克隆的仓库根目录中，将 [examples/producer.py](examples/producer.py) 经管道连到 [examples/consumer.py](examples/consumer.py)。管道中只传输 `222 B` JSON 引用，`17,000,040 B` 二进制表留在共享目录（无需 API Key）：
+
+```sh
+root=$(mktemp -d) && mkdir "$root/batches" "$root/runs"
+PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --root "$root" --million |
+  PYTHONPATH=src uv --no-cache run --no-project python -B examples/consumer.py --root "$root" --million
+# Output: 1000000 rows, sum(elapsed)=249500000 ms, sum(ok)=500000
+```
+
+验收失败时，消费者以非零状态码退出，并仅向 `stderr` 输出错误码或异常名。数据篡改、单位错配与行数不符等负例见 [tests/test_handoff.py](tests/test_handoff.py)。
+
+### 4. 常驻 stdio MCP 参考服务（`examples/mcp_server.py`，克隆仓库后运行）
 
 仓库中的 [examples/mcp_server.py](examples/mcp_server.py) 提供纯标准库常驻 stdio MCP JSON-RPC 2.0 参考服务：启动时调用一次 `agentbuf.preload()`，在服务端托管的本地工作区上暴露 5 个可组合工具（`collect_telemetry`、`filter_telemetry`、`summarize_telemetry`、`inspect_workspace`、`prune_workspace`）：
 

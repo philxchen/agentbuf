@@ -16,7 +16,7 @@ English · [简体中文](README.zh-CN.md) · [Wire Protocol (`AGBUF001`)](PROTO
 
 </div>
 
-When one local Python tool collects a numeric table (request latencies, sensor readings, benchmark metrics) and another tool needs the original rows—because the filter window or threshold is only chosen afterward—the model only needs to decide what happens next, not copy thousands of rows through its context.
+When one local Python tool collects a numeric table (request latencies, market ticks, sensor readings, eval metrics) and another tool needs the original rows—because the filter window or threshold is only chosen afterward—the model only needs to decide what happens next, not copy thousands of rows through its context.
 
 AgentBuf writes an immutable little-endian binary table (`AGBUF001`) to a shared local directory and passes a compact 5-key JSON `Reference`. The receiving tool opens the file read-only and verifies its own independently declared `expected_schema`, byte size, finite IEEE 754 floats, and full SHA-256 digest before reading row 0. Core `agentbuf` uses only the Python 3.11+ standard library (`dependencies = []`), with an optional C++23 accelerator (`agentbuf-native`) and a pure-stdlib stdio MCP reference server in [examples/mcp_server.py](examples/mcp_server.py).
 
@@ -24,24 +24,12 @@ AgentBuf writes an immutable little-endian binary table (`AGBUF001`) to a shared
 
 ## How it works: `collect → filter → summarize`
 
-Consider a multi-step telemetry workflow where Tool 1 cannot pre-summarize because the user or agent chooses the filter criteria afterward (for example: *"keep only successful requests slower than `250 ms`, then summarize them"*):
+The model only orchestrates which tool runs next; your downstream Python tools read the binary table directly from disk and run any filtering, slicing, or aggregation you need. Below uses request latencies as a concrete example (`examples/mcp_server.py`); `agentbuf` itself is a domain-agnostic library for any fixed-width numeric table.
 
-```text
-1. collect_telemetry(rows=10_000)
-   ├── writes 170,040 B immutable file (runs/run1.bin, 0o400, os.link)
-   └── returns 218 B JSON Reference to agent / MCP control plane
-           │
-           ▼
-2. filter_telemetry(reference, min_elapsed_ms=250, only_ok=True)
-   ├── open_verified() checks expected_schema, POSIX path, finite floats, SHA-256
-   ├── streams 2,500 matching rows to a new immutable file (runs/run1_slow_ok.bin, 42,540 B)
-   └── returns 225 B derived Reference (raw rows never enter the prompt)
-           │
-           ▼
-3. summarize_telemetry(derived_reference)
-   ├── open_verified() reads lazily over read-only mmap (O(1) extra memory)
-   └── returns only the compact JSON summary to the model
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/workflow-dark.svg">
+  <img alt="AgentBuf control plane vs. data plane workflow: collect, filter, and summarize" src="assets/workflow-light.svg">
+</picture>
 
 Actual control-plane messages exchanged in this run (using [examples/mcp_server.py](examples/mcp_server.py)):
 
@@ -85,20 +73,7 @@ uv pip install agentbuf
 uv pip install agentbuf agentbuf-native
 ```
 
-### 1. Two-process pipe handoff (no API key needed)
-
-Pipe [examples/producer.py](examples/producer.py) into [examples/consumer.py](examples/consumer.py). Only the `222 B` JSON reference crosses the pipe while the `17,000,040 B` binary table stays in the shared directory:
-
-```sh
-root=$(mktemp -d) && mkdir "$root/batches" "$root/runs"
-PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --root "$root" --million |
-  PYTHONPATH=src uv --no-cache run --no-project python -B examples/consumer.py --root "$root" --million
-# Output: 1000000 rows, sum(elapsed)=249500000 ms, sum(ok)=500000
-```
-
-On verification failure, the consumer exits nonzero and prints only the error code or exception name to stderr. See [tests/test_handoff.py](tests/test_handoff.py) for corrupted bytes, mismatched units, and wrong row counts.
-
-### 2. Shared files on macOS and Linux (`publish` / `open_verified`)
+### 1. Shared files on macOS and Linux (`publish` / `open_verified`)
 
 ```python
 from tempfile import TemporaryDirectory
@@ -109,7 +84,7 @@ schema = (("id", "q", "index"), ("ms", "i", "ms"), ("score", "d", "ratio"))
 rows = [(9007199254740993, 42, -0.0), (-2, 17, 0.5)]
 
 with TemporaryDirectory() as root:
-    message = dump_ref(publish(root, "demo.bin", schema, rows))  # 189 B JSON
+    message = dump_ref(publish(root, "demo.bin", schema, rows))  # 184 B JSON
 
     # Consumer declares expected_schema and trusted root independently.
     expected = (("id", "q", "index"), ("ms", "i", "ms"), ("score", "d", "ratio"))
@@ -121,21 +96,37 @@ with TemporaryDirectory() as root:
 
 Create parent directories under `root` before publishing. For ephemeral same-host handoffs on high-latency cloud disks, pass `sync=False` (or place `root` on `tmpfs` such as `/dev/shm`) while keeping `0o400`, exclusive `os.link` commits, and full consumer verification. Existing targets raise `FileExistsError`; keep files unchanged until all readers close their batches.
 
-### 3. In-memory buffer handoff (`pack_rows` / `read_buffer`)
+### 2. In-memory buffer handoff (`pack_rows` / `read_buffer`)
 
 Works on any Python 3.11+ environment (including Windows; no POSIX filesystem required) when tools exchange bytes over a pipe or separate byte channel:
 
 ```python
 from agentbuf import dump_ref, pack_rows, read_buffer
 
+schema = (("id", "q", "index"), ("ms", "i", "ms"), ("score", "d", "ratio"))
+rows = [(9007199254740993, 42, -0.0), (-2, 17, 0.5)]
 payload, ref = pack_rows(schema, rows)
 message = dump_ref(ref)  # 178 B JSON (path is null)
 
+expected = (("id", "q", "index"), ("ms", "i", "ms"), ("score", "d", "ratio"))
 with read_buffer(payload, message, expected_schema=expected) as batch:
     assert sum(batch.column("ms")) == 59
 ```
 
-### 4. Stdio MCP reference server (`examples/mcp_server.py`)
+### 3. Two-process pipe handoff (from a git clone)
+
+From a repository checkout, pipe [examples/producer.py](examples/producer.py) into [examples/consumer.py](examples/consumer.py). Only the `222 B` JSON reference crosses the pipe while the `17,000,040 B` binary table stays in the shared directory (no API key needed):
+
+```sh
+root=$(mktemp -d) && mkdir "$root/batches" "$root/runs"
+PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --root "$root" --million |
+  PYTHONPATH=src uv --no-cache run --no-project python -B examples/consumer.py --root "$root" --million
+# Output: 1000000 rows, sum(elapsed)=249500000 ms, sum(ok)=500000
+```
+
+On verification failure, the consumer exits nonzero and prints only the error code or exception name to stderr. See [tests/test_handoff.py](tests/test_handoff.py) for corrupted bytes, mismatched units, and wrong row counts.
+
+### 4. Stdio MCP reference server (`examples/mcp_server.py`, from a git clone)
 
 This repository includes a pure-stdlib resident stdio Model Context Protocol (MCP) JSON-RPC 2.0 reference server in [examples/mcp_server.py](examples/mcp_server.py). It calls `agentbuf.preload()` once at startup and exposes five composable tools (`collect_telemetry`, `filter_telemetry`, `summarize_telemetry`, `inspect_workspace`, `prune_workspace`) over a server-owned local workspace:
 
