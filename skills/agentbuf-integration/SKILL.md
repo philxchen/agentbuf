@@ -38,7 +38,7 @@ Proceed only if all of these hold:
   from agentbuf import dump_ref, publish
 
   ref = publish(root, f"runs/{batch_id}.bin", TELEMETRY_SCHEMA, rows)
-  return dump_ref(ref)  # ~220 B JSON Reference
+  return dump_ref(ref).decode("utf-8")  # compact UTF-8 JSON Reference
   ```
 - For ephemeral same-host handoffs on high-latency cloud disks, pass `sync=False` (or place `root` on `tmpfs` such as `/dev/shm`).
 
