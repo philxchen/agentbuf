@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-30
+
+### Added
+
+- Zero-dependency CLI entry point (`python -m agentbuf inspect <file.bin> [--ref <ref.json>]` and `python -m agentbuf verify <root> <ref.json> --schema <json>`) with tests in `tests/test_cli.py`.
+- `instructions` field in the `initialize` response of `examples/mcp_server.py` guiding MCP hosts to pass `Reference` payloads verbatim without opening `.bin` files directly.
+- Integration guide (`docs/cookbook.md`), concise LLM reference (`llms.txt`), agent integration skill (`skills/agentbuf-integration/SKILL.md`), contributor guidelines (`CONTRIBUTING.md`), GitHub issue templates, and light/dark workflow & social-preview SVGs (`assets/workflow-*.svg`, `assets/social-preview.svg`).
+
+### Changed
+
+- Restructured `README.md` and `README.zh-CN.md` to put installable Quick Start examples first, refocus around local tool-to-tool handoffs (`collect -> filter -> summarize`), use PyPI-safe absolute image/document URLs in `README.md`, and keep archived benchmark claims strictly bounded.
+- Updated `agentbuf-native` version to `0.2.2` in lockstep with `agentbuf` (no ABI or wire-format changes).
+
+### Fixed
+
+- Fixed `dump_ref(ref)` return-type documentation (`bytes`, requiring `.decode("utf-8")` when returning UTF-8 `str`) and error-code accuracy in `docs/cookbook.md`, `llms.txt`, and `skills/agentbuf-integration/SKILL.md`.
+- Validated OpenAI API URL hostnames with `urllib.parse.urlparse` in `benchmarks/agent_ablation.py`.
+
 ## [0.2.1] - 2026-12-25
 
 ### Changed

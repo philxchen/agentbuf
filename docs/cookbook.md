@@ -4,7 +4,7 @@ Practical patterns for integrating AgentBuf (`AGBUF001`) into MCP servers, Pytho
 
 ## 1. Platform support boundary
 
-- POSIX (`macOS`, `Linux`, `WSL`): Full support for `publish`, `open_verified`, `prune` (uses `O_DIRECTORY | O_NOFOLLOW`, `O_NONBLOCK`, `S_ISREG`, and exclusive `os.link`), plus `pack_rows` / `read_buffer`.
+- POSIX (`macOS`, `Linux`, `WSL`): Full support for `publish`, `open_verified`, `prune` (uses `O_DIRECTORY | O_NOFOLLOW`, `O_NONBLOCK`, `S_ISREG`, and exclusive `os.link`), plus `pack_rows` / `read_buffer`. Producer and consumer processes must share the same mounted `root` directory with permissions to read `0o400` files (typically same UID) on a filesystem supporting hard links (`os.link`).
 - Windows (native): Use `pack_rows` / `read_buffer` for in-memory or out-of-band byte-channel handoffs (`path=None`). `publish` / `open_verified` / `prune` target POSIX directories.
 
 ## 2. MCP server integration (`FastMCP` / official `mcp` SDK)
@@ -21,8 +21,9 @@ TELEMETRY_SCHEMA = (("utc", "q", "unix_s"), ("elapsed", "i", "ms"), ("ok", "b", 
 preload()  # Eagerly load agentbuf-native if installed
 
 def collect_tool(batch_id: str, rows: list[tuple[int, int, int]]) -> str:
+    (ROOT / "runs").mkdir(parents=True, exist_ok=True)
     ref = publish(ROOT, f"runs/{batch_id}.bin", TELEMETRY_SCHEMA, rows)
-    return dump_ref(ref)
+    return dump_ref(ref).decode("utf-8")
 
 def summarize_tool(reference_json: str) -> dict[str, float | int]:
     try:
@@ -39,7 +40,7 @@ def summarize_tool(reference_json: str) -> dict[str, float | int]:
 
 Never let the LLM supply `root`. Bind `root` in the framework's dependency/context object, and let the model pass only the `Reference` string between tools:
 
-- Producer tool: reads `ctx.deps.workspace_root`, calls `publish(...)`, returns `dump_ref(ref)`.
+- Producer tool: reads `ctx.deps.workspace_root`, ensures the parent directory exists, calls `publish(...)`, and returns `dump_ref(ref).decode("utf-8")`.
 - Consumer tool: reads `ctx.deps.workspace_root`, hardcodes `EXPECTED_SCHEMA`, calls `open_verified(ctx.deps.workspace_root, ref_json, expected_schema=EXPECTED_SCHEMA)`.
 - Cleanup hook: after the agent run finishes, call `prune(root, "runs", max_age_s=3600, max_files=128, orphan_age_s=300)`.
 
@@ -85,9 +86,10 @@ python -m agentbuf verify /path/to/root /path/to/ref.json --schema '[["utc","q",
 | `.code` | Likely Cause | Fix |
 | --- | --- | --- |
 | `schema_mismatch` | Upstream changed column order, type code, or declared unit (e.g. `ms` → `us`) | Align producer and consumer `SCHEMA`, or reject incompatible upstream output |
-| `nonfinite_double` | `NaN` or `±Infinity` passed to a `"d"` column | Filter or encode missingness with an explicit `("col_valid", "b", "flag")` column |
-| `invalid_int` / `int_out_of_range` | `bool` or out-of-range integer passed to `"b"`/`"h"`/`"i"`/`"q"` | Cast booleans explicitly (`int(ok)`) and widen integer type code if needed |
+| `invalid_double` / `nonfinite_double` | `NaN` or `±Infinity` on encode (`invalid_double`) or decoded from bytes (`nonfinite_double`) | Filter or encode missingness with an explicit `("col_valid", "b", "flag")` column |
+| `invalid_integer` | `bool`, non-`int`, or out-of-range integer passed to `"b"`/`"h"`/`"i"`/`"q"` | Cast booleans explicitly (`int(ok)`) and widen integer type code if needed |
 | `size_mismatch` | Truncated file, wrong `rows` count, or corrupted reference | Re-publish to a fresh path; never overwrite in place |
 | `digest_mismatch` | File bytes modified after `publish()` or paired with wrong `Reference` | Treat as tampered/corrupted; re-run producer |
 | `invalid_path_component` | Symlink, `..`, backslash, or leading `/` in `ref.path` | Pass relative POSIX paths only under a trusted `root` |
-| `file_exists` | Target path already exists (`publish` uses exclusive `os.link`) | Include a unique `batch_id` or timestamp in `rel_path` |
+
+*(Note: Existing target paths on `publish()` raise Python's built-in `FileExistsError` rather than `AgentBufError`; include a unique `batch_id` or timestamp in `rel_path`. Missing parent directories raise `FileNotFoundError`.)*

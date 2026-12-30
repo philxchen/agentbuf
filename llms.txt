@@ -10,12 +10,12 @@
 
 ## Core API (`from agentbuf import ...`)
 
-- `publish(root, rel_path, schema, rows, *, sync=True) -> Reference`: Streams rows to a `0o400` immutable `AGBUF001` file under `root` via exclusive `os.link`. Raises `FileExistsError` on collision.
+- `publish(root, rel_path, schema, rows, *, sync=True) -> Reference`: Streams rows to a `0o400` read-only `AGBUF001` file under `root` via exclusive `os.link`. Raises `FileExistsError` on collision.
 - `open_verified(root, ref, *, expected_schema, max_bytes=268_435_456) -> Batch`: Verifies path safety (`O_DIRECTORY | O_NOFOLLOW`, `O_NONBLOCK`, `S_ISREG`), `expected_schema`, exact byte size (`40 + rows * W`), 40-byte `AGBUF001` header, finite `binary64` floats, and full SHA-256 before reading row 0. Use with `with`.
 - `pack_rows(schema, rows, *, max_bytes=8_388_608) -> tuple[bytes, Reference]`: In-memory buffer handoff (`path=None`).
 - `read_buffer(payload, ref, *, expected_schema, max_bytes=8_388_608) -> Batch`: Verifies `bytes` against a `Reference` or raw JSON `str`/`bytes` (plain `dict` raises `TypeError`).
 - `prune(root, directory=None, *, max_age_s=None, max_bytes=None, max_files=None, orphan_age_s=None) -> PruneResult`: Unlinks aged/excess `AGBUF001` files safely without truncating active `mmap` handles.
-- `dump_ref(ref) -> str` / `parse_ref(raw, *, max_ref_bytes=131_072) -> Reference`
+- `dump_ref(ref) -> bytes` (call `.decode("utf-8")` when returning a JSON `str`) / `parse_ref(raw, *, max_ref_bytes=131_072) -> Reference`
 - `preload(*, required=False) -> bool`: Eagerly loads optional `agentbuf-native` C++23 extension in long-lived workers.
 - `Batch` access: `len(batch)`, `batch[i]`, `batch[start:stop]`, `batch.column(name)`, `batch.scan(columns=None)`.
 
