@@ -7,6 +7,8 @@ updates:
       day: "monday"
       time: "03:00"
       timezone: "UTC"
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "ci"
     groups:
@@ -25,6 +27,11 @@ updates:
       day: "monday"
       time: "03:00"
       timezone: "UTC"
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+      semver-minor-days: 7
+      semver-patch-days: 3
     commit-message:
       prefix: "build"
     open-pull-requests-limit: 5
@@ -36,6 +43,11 @@ updates:
       day: "monday"
       time: "03:00"
       timezone: "UTC"
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+      semver-minor-days: 7
+      semver-patch-days: 3
     commit-message:
       prefix: "chore(bench)"
     groups:
@@ -51,6 +63,8 @@ updates:
       day: "monday"
       time: "03:00"
       timezone: "UTC"
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "ci(fuzz)"
     open-pull-requests-limit: 5
