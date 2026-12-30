@@ -2,12 +2,12 @@
 
 Practical patterns for integrating AgentBuf (`AGBUF001`) into MCP servers, Python agent frameworks, and production observability pipelines.
 
-## 1. Platform Support Boundary
+## 1. Platform support boundary
 
-- **POSIX (`macOS`, `Linux`, `WSL`)**: Full support for `publish`, `open_verified`, `prune` (uses `O_DIRECTORY | O_NOFOLLOW`, `O_NONBLOCK`, `S_ISREG`, and exclusive `os.link`), plus `pack_rows` / `read_buffer`.
-- **Windows (native)**: Use `pack_rows` / `read_buffer` for in-memory or out-of-band byte-channel handoffs (`path=None`). `publish` / `open_verified` / `prune` target POSIX directories.
+- POSIX (`macOS`, `Linux`, `WSL`): Full support for `publish`, `open_verified`, `prune` (uses `O_DIRECTORY | O_NOFOLLOW`, `O_NONBLOCK`, `S_ISREG`, and exclusive `os.link`), plus `pack_rows` / `read_buffer`.
+- Windows (native): Use `pack_rows` / `read_buffer` for in-memory or out-of-band byte-channel handoffs (`path=None`). `publish` / `open_verified` / `prune` target POSIX directories.
 
-## 2. MCP Server Integration (`FastMCP` / Official `mcp` SDK)
+## 2. MCP server integration (`FastMCP` / official `mcp` SDK)
 
 Keep `root` owned by the server process, call `preload()` once at startup, and declare `instructions` so the model passes `Reference` JSON verbatim:
 
@@ -35,15 +35,15 @@ def summarize_tool(reference_json: str) -> dict[str, float | int]:
         raise RuntimeError(f"verification_failed:{exc.code}") from exc
 ```
 
-## 3. Agent Framework State Injection (`PydanticAI` / `LangGraph`)
+## 3. Agent framework state injection (`PydanticAI` / `LangGraph`)
 
 Never let the LLM supply `root`. Bind `root` in the framework's dependency/context object, and let the model pass only the `Reference` string between tools:
 
-- **Producer tool**: reads `ctx.deps.workspace_root`, calls `publish(...)`, returns `dump_ref(ref)`.
-- **Consumer tool**: reads `ctx.deps.workspace_root`, hardcodes `EXPECTED_SCHEMA`, calls `open_verified(ctx.deps.workspace_root, ref_json, expected_schema=EXPECTED_SCHEMA)`.
-- **Cleanup hook**: after the agent run finishes, call `prune(root, "runs", max_age_s=3600, max_files=128, orphan_age_s=300)`.
+- Producer tool: reads `ctx.deps.workspace_root`, calls `publish(...)`, returns `dump_ref(ref)`.
+- Consumer tool: reads `ctx.deps.workspace_root`, hardcodes `EXPECTED_SCHEMA`, calls `open_verified(ctx.deps.workspace_root, ref_json, expected_schema=EXPECTED_SCHEMA)`.
+- Cleanup hook: after the agent run finishes, call `prune(root, "runs", max_age_s=3600, max_files=128, orphan_age_s=300)`.
 
-## 4. Structured Observability Wrapper
+## 4. Structured observability wrapper
 
 Wrap `publish` and `open_verified` in a thin helper if you want latency, byte-volume, and native-dispatch telemetry in structured logs:
 
@@ -70,7 +70,7 @@ def timed_open(root, ref, *, expected_schema):
     return batch
 ```
 
-## 5. CLI Inspection & Troubleshooting
+## 5. CLI inspection and troubleshooting
 
 Use the built-in zero-dependency CLI to inspect headers or run full 9-step verification from a shell:
 
@@ -80,7 +80,7 @@ python -m agentbuf inspect /path/to/batch.bin --ref /path/to/ref.json
 python -m agentbuf verify /path/to/root /path/to/ref.json --schema '[["utc","q","unix_s"],["elapsed","i","ms"],["ok","b","bool"]]'
 ```
 
-### Common Error Codes (`AgentBufError.code`)
+### Common error codes (`AgentBufError.code`)
 
 | `.code` | Likely Cause | Fix |
 | --- | --- | --- |

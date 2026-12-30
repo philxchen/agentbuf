@@ -6,14 +6,14 @@ Optional zero-dependency C++23 extension that accelerates [AgentBuf](https://git
 
 `agentbuf` runs out of the box on the Python 3.11+ standard library (`dependencies = []`). Installing `agentbuf-native` alongside `agentbuf` enables compiled C++23 kernels with identical wire bytes, validation order, and error codes:
 
-- **Three-tier dispatch**:
+- Three-tier dispatch:
   - Batches up to `NATIVE_THRESHOLD = 16,384` rows stay on pure Python in cold processes so short scripts pay zero `dlopen` overhead.
   - Batches larger than `16,384` rows lazy-load `agentbuf_native._native` automatically.
   - Long-lived workers can call `agentbuf.preload()` (or `agentbuf.preload(required=True)`) at startup to enable native kernels across all batch sizes.
-- **Strict IEEE 754 semantics**:
+- Strict IEEE 754 semantics:
   - Compiled with `-std=c++23 -O3 -fno-fast-math -ffp-contract=off` (plus `-fdenormal-fp-math=ieee` on Clang) and compile-time guards rejecting `__FAST_MATH__` or `__FINITE_MATH_ONLY__`.
   - `PyInit__native` runs an import-time subnormal probe (`5e-324`) and refuses to load if the process has flush-to-zero (FTZ) or denormals-are-zero (DAZ) enabled.
-- **6-symbol internal ABI**: `pack_record`, `pack_batch`, `pack_seq`, `all_finite_doubles`, `iter_column`, and `iter_scan`.
+- 6-symbol internal ABI: `pack_record`, `pack_batch`, `pack_seq`, `all_finite_doubles`, `iter_column`, and `iter_scan`.
 
 ## Installation
 

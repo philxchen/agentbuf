@@ -16,11 +16,11 @@
 
 </div>
 
-当上游 Python 工具采集了一张数值表（请求耗时、金融行情、传感器采样、评测指标），而下游工具仍需要读取原始行——例如筛选窗口或阈值是在采集之后才由用户或模型决定的——模型只负责决定下一步，不需要替两个工具搬运成千上万行原始数据。
+当上游 Python 工具采集了一张数值表（请求耗时、金融行情、传感器采样、评测指标），而下游工具仍需要读取原始行（例如筛选窗口或阈值在采集之后才由用户或模型决定）时，模型只负责决定下一步，不需要替两个工具搬运成千上万行原始数据。
 
 AgentBuf 将不可变的小端定长二进制表（`AGBUF001`）写入同机共享目录，只通过控制面传递一条紧凑的 5 键 JSON `Reference`。接收工具以只读方式打开文件，按自己独立声明的 `expected_schema` 核对列名、类型、顺序、声明单位、字节长度、IEEE 754 浮点有限性与全量 SHA-256 摘要后，才允许读取第一行。核心包 `agentbuf` 仅依赖 Python 3.11+ 标准库（`dependencies = []`），另提供可选 C++23 加速包 `agentbuf-native` 及位于 [examples/mcp_server.py](examples/mcp_server.py) 的纯标准库常驻 stdio MCP 参考服务。
 
-> **保持简单**：如果第一个工具已经知道下一步所需的摘要，直接返回摘要即可；如果两个工具运行在同一个 Python 进程内，直接传内存对象即可。
+> 如果第一个工具已经知道下一步所需的摘要，直接返回摘要即可；如果两个工具运行在同一个 Python 进程内，直接传内存对象即可。
 
 ## 工作流程：`collect → filter → summarize`
 
@@ -48,20 +48,20 @@ AgentBuf 将不可变的小端定长二进制表（`AGBUF001`）写入同机共�
 {"rows":2500,"selected_rows":2500,"total_elapsed_ms":937500,"mean_elapsed_ms":375.0,"min_elapsed_ms":251,"max_elapsed_ms":499,"ok_count":2500,"ok_rate":1.0,"sha256_prefix":"ca6488a504010f87"}
 ```
 
-> **原始数据去了哪里？** `Reference` 只负责把大表移出模型上下文或管道；接收工具仍需从共享本地目录（`open_verified`）或独立字节通道（`read_buffer`）读取二进制 `AGBUF001` 载荷。
+> `Reference` 只负责把大表移出模型上下文或管道；接收工具仍需从共享本地目录（`open_verified`）或独立字节通道（`read_buffer`）读取二进制 `AGBUF001` 载荷。
 
 ## 为什么不直接传个临时文件路径？
 
-让工具 A 写个 `/tmp/run1.json` 再把路径传给工具 B 看起来很省事，但在真实工程里非常容易默默出错。AgentBuf 为本地文件交接补齐了最小 Fail-Closed 契约：
+让工具 A 写个 `/tmp/run1.json` 再把路径传给工具 B 看起来省事，但在真实工程里容易默默出错。AgentBuf 为本地文件交接补齐了最小 Fail-Closed 契约：
 
-- **挡住上下游工具演进导致的字段与单位错配**：比如上游采集工具改动了列顺序、整型宽度，或把 `elapsed` 从毫秒（`ms`）改成了微秒（`us`），而下游筛选工具（`min_elapsed_ms=250`）仍按毫秒理解。如果只是裸传 CSV/JSON 路径，一条 `0.3 ms`（`300 us`）的正常快请求就会悄无声息地被误判为超慢请求，模型再把算错的结论自信地汇报给用户。AgentBuf 要求每个消费端独立声明 `expected_schema`（列名、类型、顺序与声明单位），不匹配时在读取第 0 行前立即拒绝：
+- 拦截上下游工具演进导致的字段与单位错配：比如上游采集工具改动了列顺序、整型宽度，或把 `elapsed` 从毫秒（`ms`）改成了微秒（`us`），而下游筛选工具（`min_elapsed_ms=250`）仍按毫秒理解。如果只是裸传 CSV/JSON 路径，一条 `0.3 ms`（`300 us`）的正常快请求就会被误判为超慢请求，模型再把算错的结论汇报给用户。AgentBuf 要求每个消费端独立声明 `expected_schema`（列名、类型、顺序与声明单位），不匹配时在读取第 0 行前立即拒绝：
   ```text
   verification_failed:schema_mismatch
   detail:column 'elapsed' mismatch (unit expected 'ms', got 'us')
   ```
-  *（说明：协议校验的是生产者声明的 schema 与单位是否符合消费者预期；若上游把数值换算成微秒但标签仍谎称 `"ms"`，协议无法从纯数字反推物理量纲。）*
-- **挡住半截写入、字节损坏与 `NaN` 污染**：`publish` 先写 `0o600` 排他临时文件、切为 `0o400`、`fsync`（默认 `sync=True`），再以 `os.link` 原子提交（绝不原地覆盖）；消费端逐项核对推导长度（`40 + rows * W`）、40 字节 `AGBUF001` 头、有限 IEEE 754 `binary64` 与全量 SHA-256。
-- **挡住路径穿越、FIFO 阻塞与并发清理 `SIGBUS`**：调用方独立传入可信 `root`；`open_verified` 以 `O_DIRECTORY | O_NOFOLLOW` 逐级遍历目录、`O_RDONLY | O_NOFOLLOW | O_NONBLOCK` 打开目标并校验 `S_ISREG`，大于 1 MiB 走只读 `mmap`；`prune` 在固定 `dir_fd` 内只做 `unlink` 回收，不原地截断在读映射文件。
+  *（说明：协议校验的是生产者声明的 schema 与单位是否符合消费者预期；若上游把数值换算成微秒但标签仍标为 `"ms"`，协议无法从纯数字反推物理量纲。）*
+- 拦截半截写入、字节损坏与 `NaN` 污染：`publish` 先写 `0o600` 排他临时文件、切为 `0o400`、`fsync`（默认 `sync=True`），再以 `os.link` 原子提交（不原地覆盖）；消费端逐项核对推导长度（`40 + rows * W`）、40 字节 `AGBUF001` 头、有限 IEEE 754 `binary64` 与全量 SHA-256。
+- 防范路径穿越、FIFO 阻塞与并发清理 `SIGBUS`：调用方独立传入可信 `root`；`open_verified` 以 `O_DIRECTORY | O_NOFOLLOW` 逐级遍历目录、`O_RDONLY | O_NOFOLLOW | O_NONBLOCK` 打开目标并校验 `S_ISREG`，大于 1 MiB 走只读 `mmap`；`prune` 在固定 `dir_fd` 内只做 `unlink` 回收，不原地截断在读映射文件。
 
 ## 快速上手
 
@@ -158,12 +158,12 @@ PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --r
 
 ## 何时不适合使用 AgentBuf
 
-- **上游工具已经能给出下游所需的摘要**：直接返回摘要，无需交接原始行。
-- **两个工具在同一 Python 进程内**：直接传递内存对象。
-- **少于 100 行的小表或纯文本结论**：直接用 JSON 更简单更快（macOS 100 行双进程交接中 JSON 为 `37.13 ms` vs `51.09 ms`）。
-- **百万级向量化列计算**：若上下游已在运行 Arrow / NumPy / DuckDB，直接使用 Arrow IPC 或 Parquet 可免去 Python 逐行循环（macOS 100 万行 Arrow 列求和为 `0.176–0.201 ms` vs Python `sum()` `54.369 ms`）。
-- **需要变长字符串、嵌套对象或跨语言 RPC**：使用 Protobuf 或 JSON。
-- **跨主机无共享目录**：`open_verified` 依赖同机共享文件系统；跨主机场景请通过独立字节通道传输 `AGBUF001` 字节串并用 `read_buffer` 验收。
+- 上游工具已经能给出下游所需的摘要：直接返回摘要，无需交接原始行。
+- 两个工具在同一 Python 进程内：直接传递内存对象。
+- 少于 100 行的小表或纯文本结论：直接用 JSON 更简单更快（macOS 100 行双进程交接中 JSON 为 `37.13 ms` vs `51.09 ms`）。
+- 百万级向量化列计算：若上下游已在运行 Arrow / NumPy / DuckDB，直接使用 Arrow IPC 或 Parquet 可免去 Python 逐行循环（macOS 100 万行 Arrow 列求和为 `0.176–0.201 ms` vs Python `sum()` `54.369 ms`）。
+- 需要变长字符串、嵌套对象或跨语言 RPC：使用 Protobuf 或 JSON。
+- 跨主机无共享目录：`open_verified` 依赖同机共享文件系统；跨主机场景请通过独立字节通道传输 `AGBUF001` 字节串并用 `read_buffer` 验收。
 
 ## 性能基准与边界
 
@@ -190,10 +190,10 @@ PYTHONPATH=src uv --no-cache run --no-project python -B examples/producer.py --r
 
 ### 其他归档基准报告
 
-- **常驻 vs 冷启动 stdio MCP 服务**（[agbuf001-linux-mcp](benchmarks/reports/agbuf001-linux-mcp/README.zh-CN.md)，Azure Linux `AMD EPYC 7763`，`native-nosync`）：保持 `examples/mcp_server.py` 常驻可消除每次调用的 Python 进程启动与导入开销（100 行常驻 `0.693 ms` vs 冷启动双进程 `287.919 ms`；1 万行 `3.370 ms` vs `289.373 ms`；10 万行 `26.606 ms` vs `312.653 ms`；100 万行 `252.750 ms` vs `541.528 ms`）；数据文件从 `1,740 B` 增至 `17,000,040 B` 时，控制面引用保持 `238–242 B`（两轮完整 JSON-RPC 线字节 `1,163–1,194 B`）。
-- **发布持久性与 `tmpfs`（`/dev/shm`）**（[agbuf001-linux-durability](benchmarks/reports/agbuf001-linux-durability/README.zh-CN.md)，AWS Linux `Intel Xeon 6975P-C`）：同机配对测量 `ext4` 与 `/dev/shm` 上 `sync=True` / `sync=False` 延迟与尾抖动。
-- **离线上下文体积与对抗用例**（[agbuf001-ablation](benchmarks/reports/agbuf001-ablation/README.zh-CN.md)）：`10–1M` 行上下文体积对照、24 项预设对抗用例（AgentBuf 24/24 均符合预期 Fail-Closed 行为）与 `publish()`/`open_verified()` 分阶段耗时。无需 API Key 即可运行 `benchmarks/agent_ablation.py --mode offline` 复现。
-- **LLM 工作流归档案例**（[agbuf001-llm-gpt62-sol](benchmarks/reports/agbuf001-llm-gpt62-sol/README.zh-CN.md)）：OpenAI `gpt-6.2-sol` 每任务单次运行案例，记录内联整表路径与工具侧引用处理路径的端到端 API Token 用量、延迟及合成等差数列 vs 随机表差异（反映完整执行路径差异，不能单独归因给 AgentBuf 二进制编码）。
+- 常驻 vs 冷启动 stdio MCP 服务（[agbuf001-linux-mcp](benchmarks/reports/agbuf001-linux-mcp/README.zh-CN.md)，Azure Linux `AMD EPYC 7763`，`native-nosync`）：保持 `examples/mcp_server.py` 常驻可消除每次调用的 Python 进程启动与导入开销（100 行常驻 `0.693 ms` vs 冷启动双进程 `287.919 ms`；1 万行 `3.370 ms` vs `289.373 ms`；10 万行 `26.606 ms` vs `312.653 ms`；100 万行 `252.750 ms` vs `541.528 ms`）；数据文件从 `1,740 B` 增至 `17,000,040 B` 时，控制面引用保持 `238–242 B`（两轮完整 JSON-RPC 线字节 `1,163–1,194 B`）。
+- 发布持久性与 `tmpfs`（`/dev/shm`）（[agbuf001-linux-durability](benchmarks/reports/agbuf001-linux-durability/README.zh-CN.md)，AWS Linux `Intel Xeon 6975P-C`）：同机配对测量 `ext4` 与 `/dev/shm` 上 `sync=True` / `sync=False` 延迟与尾抖动。
+- 离线上下文体积与对抗用例（[agbuf001-ablation](benchmarks/reports/agbuf001-ablation/README.zh-CN.md)）：`10–1M` 行上下文体积对照、24 项预设对抗用例（AgentBuf 24/24 均符合预期 Fail-Closed 行为）与 `publish()`/`open_verified()` 分阶段耗时。无需 API Key 即可运行 `benchmarks/agent_ablation.py --mode offline` 复现。
+- LLM 工作流归档案例（[agbuf001-llm-gpt62-sol](benchmarks/reports/agbuf001-llm-gpt62-sol/README.zh-CN.md)）：OpenAI `gpt-6.2-sol` 每任务单次运行案例，记录内联整表路径与工具侧引用处理路径的端到端 API Token 用量、延迟及合成等差数列 vs 随机表差异（反映完整执行路径差异，不能单独归因给 AgentBuf 二进制编码）。
 
 ## 协议格式、验收流水线与边界
 
@@ -204,10 +204,10 @@ JSON 引用固定只有 5 个键：`version`（`1`）、`path`（内存批次为
 | `b`、`h`、`i`、`q` | 有符号二进制补码整数 | 1、2、4、8 |
 | `d` | 有限 IEEE 754 `binary64` 浮点数 | 8 |
 
-- **严格值域**：整数列只接受范围内的内置 `int`；`d` 列接受有限内置 `float` 或 `float(v) == v` 的 `int`。保留 `-0.0` 与非正规数（`5e-324`），输入输出两端均拒绝 `bool`、子类、`None`、`NaN` 与正负无穷。
-- **9 步验收流水线**：`read_buffer` 与 `open_verified` 按固定顺序核对调用参数、`expected_schema`、`parse_ref`（拒绝 BOM、重复键与 `NaN`/`Infinity`）、`path` 匹配、`ref.schema == expected_schema`、推导字节数（`40 + rows * W`）、普通文件与大小、40 字节 `AGBUF001` 头，以及单遍分块 SHA-256 与浮点有限性（`IntegrityError("digest_mismatch")` 优先于 `ValueDomainError("nonfinite_double")`）。
-- **信任边界**：SHA-256 依据可信引用检测篡改，不验证发送方身份。若攻击者可同时替换文件与引用，需在带外鉴权，并在读者持有 `Batch` 期间保持文件不变。
-- **默认上限与非目标**：内存批次默认 8 MiB（`pack_rows` / `read_buffer`），`parse_ref` 默认 128 KiB，`open_verified` 默认 256 MiB（大于 1 MiB 走只读 `mmap`）。核心非目标：变长字符串、嵌套对象、内置压缩、网络传输与带外鉴权。缺失值可通过显式标志列（如 `("score_valid", "b", "flag")`）表示。
+- 严格值域：整数列只接受范围内的内置 `int`；`d` 列接受有限内置 `float` 或 `float(v) == v` 的 `int`。保留 `-0.0` 与非正规数（`5e-324`），输入输出两端均拒绝 `bool`、子类、`None`、`NaN` 与正负无穷。
+- 9 步验收流水线：`read_buffer` 与 `open_verified` 按固定顺序核对调用参数、`expected_schema`、`parse_ref`（拒绝 BOM、重复键与 `NaN`/`Infinity`）、`path` 匹配、`ref.schema == expected_schema`、推导字节数（`40 + rows * W`）、普通文件与大小、40 字节 `AGBUF001` 头，以及单遍分块 SHA-256 与浮点有限性（`IntegrityError("digest_mismatch")` 优先于 `ValueDomainError("nonfinite_double")`）。
+- 信任边界：SHA-256 依据可信引用检测篡改，不验证发送方身份。若攻击者可同时替换文件与引用，需在带外鉴权，并在读者持有 `Batch` 期间保持文件不变。
+- 默认上限与非目标：内存批次默认 8 MiB（`pack_rows` / `read_buffer`），`parse_ref` 默认 128 KiB，`open_verified` 默认 256 MiB（大于 1 MiB 走只读 `mmap`）。核心非目标：变长字符串、嵌套对象、内置压缩、网络传输与带外鉴权。缺失值可通过显式标志列（如 `("score_valid", "b", "flag")`）表示。
 
 ## API 速查
 
@@ -228,22 +228,22 @@ JSON 引用固定只有 5 个键：`version`（`1`）、`path`（内存批次为
 
 ## 测试、构建与供应链验签
 
-- **CLI 诊断与校验**：`python -m agentbuf inspect <file.bin>` 与 `python -m agentbuf verify <root> <ref.json> --schema <json>`（集成配方、排障手册与 AI 接入规范见 [docs/cookbook.md](docs/cookbook.md)、[llms.txt](llms.txt) 与 [skills/agentbuf-integration/SKILL.md](skills/agentbuf-integration/SKILL.md)）。
-- **纯标准库测试与 3 项资源边界检查**：
+- CLI 诊断与校验：`python -m agentbuf inspect <file.bin>` 与 `python -m agentbuf verify <root> <ref.json> --schema <json>`（集成配方、排障手册与 AI 接入规范见 [docs/cookbook.md](docs/cookbook.md)、[llms.txt](llms.txt) 与 [skills/agentbuf-integration/SKILL.md](skills/agentbuf-integration/SKILL.md)）。
+- 纯标准库测试与 3 项资源边界检查：
   ```sh
   PYTHONPATH=src uv --no-cache run --no-project python -B -m unittest discover -s tests -v
   PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_memory_limit.py
   PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_storage_limit.py
   PYTHONPATH=src uv --no-cache run --no-project python -B tests/check_handoff.py
   ```
-- **隔离 wheel 构建与可选 C++23 原生包构建**：
+- 隔离 wheel 构建与可选 C++23 原生包构建：
   ```sh
   uv run --no-project python -B scripts/check_release.py
   uv build --no-build-isolation --wheel --out-dir dist native
   ```
   安装 `agentbuf-native` 后，16,384 行及以下批次仍走纯 Python 以避免短进程 `dlopen` 开销；更大批次自动懒加载 `_native`，或由常驻 worker 调用 `agentbuf.preload()`。[CI](.github/workflows/ci.yml) 覆盖 macOS 与 Linux 上的 CPython 3.11–3.15。
-- **形式化与差分验证**（[verification/README.zh-CN.md](verification/README.zh-CN.md)）：发布包零测试/求解器依赖；`verification/` 独立提供 Z3 SMT 模型证明（`formal_proofs.py`）、Hypothesis 纯 Python 与原生差分测试（`test_properties.py`）以及 ASan/UBSan + C++23 模糊测试（`run_sanitizers.py`、`fuzz_native.cpp`）。
-- **供应链溯源**（[SECURITY.md](SECURITY.md)）：正式版本由 SSH 签名标签通过无长期密钥的 OIDC Trusted Publishing 发布，附带 PyPI PEP 740 Sigstore 证明（`uvx pypi-attestations verify pypi --repository https://github.com/philxchen/agentbuf pypi:agentbuf-0.2.1-py3-none-any.whl`）与 GitHub SLSA Build Provenance（`gh attestation verify agentbuf-*.whl --repo philxchen/agentbuf`）。
+- 形式化与差分验证（[verification/README.zh-CN.md](verification/README.zh-CN.md)）：发布包零测试/求解器依赖；`verification/` 独立提供 Z3 SMT 模型证明（`formal_proofs.py`）、Hypothesis 纯 Python 与原生差分测试（`test_properties.py`）以及 ASan/UBSan + C++23 模糊测试（`run_sanitizers.py`、`fuzz_native.cpp`）。
+- 供应链溯源（[SECURITY.md](SECURITY.md)）：正式版本由 SSH 签名标签通过无长期密钥的 OIDC Trusted Publishing 发布，附带 PyPI PEP 740 Sigstore 证明（`uvx pypi-attestations verify pypi --repository https://github.com/philxchen/agentbuf pypi:agentbuf-0.2.1-py3-none-any.whl`）与 GitHub SLSA Build Provenance（`gh attestation verify agentbuf-*.whl --repo philxchen/agentbuf`）。
 
 ## 常见问题（FAQ）
 
