@@ -9,6 +9,10 @@ on:
     - cron: "15 4 * * 1"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions: {}
 
 jobs:
@@ -18,7 +22,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       security-events: write
-      packages: read
       actions: read
       contents: read
     strategy:
@@ -29,6 +32,8 @@ jobs:
             build-mode: none
           - language: cpp
             build-mode: manual
+          - language: actions
+            build-mode: none
     steps:
       - name: Harden Runner (egress audit)
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -43,6 +48,7 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
+          queries: security-extended
       - name: Build native C++23 extension
         if: matrix.language == 'cpp'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2

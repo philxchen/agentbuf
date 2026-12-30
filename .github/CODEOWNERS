@@ -1,0 +1,13 @@
+# Repository ownership for review routing and security-critical surfaces.
+* @philxchen
+
+# Security, protocol, build, and CI supply-chain boundaries
+/.github/ @philxchen
+/.clusterfuzzlite/ @philxchen
+/SECURITY.md @philxchen
+/PROTOCOL.md @philxchen
+/pyproject.toml @philxchen
+/scripts/ @philxchen
+/src/agentbuf/ @philxchen
+/native/ @philxchen
+/verification/ @philxchen

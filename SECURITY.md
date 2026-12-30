@@ -31,10 +31,11 @@ AgentBuf is a fail-closed boundary for passing fixed-width numeric tables betwee
 
 Both `agentbuf` and `agentbuf-native` are built and published in GitHub Actions without long-lived PyPI API tokens:
 
-- Keyless OIDC Trusted Publishing: `agentbuf` (`pypi` environment) and `agentbuf-native` (`pypi-native` environment) publish from isolated GitHub environments restricted to `v*` tags with manual maintainer approval.
+- Keyless OIDC Trusted Publishing: `agentbuf` (`pypi` environment) and `agentbuf-native` (`pypi-native` environment) publish from isolated GitHub environments restricted to `v*` tags with manual maintainer approval and administrator bypass disabled (`can_admins_bypass: false`).
 - Cryptographic provenance: PyPI distributions include PEP 740 Sigstore Digital Attestations; GitHub release workflows generate SLSA Build Provenance (`actions/attest-build-provenance`) covering all wheels, source archives, and `SHA256SUMS`.
 - Immutability and signed history: Commits on `main` and `v*` release tags require cryptographic signatures under repository rulesets, and GitHub Releases are immutable once published.
-- Runtime egress monitoring: Release and security-analysis workflows run under `step-security/harden-runner` network egress auditing.
+- Actions and CI platform hardening: Repository Actions policies require full 40-character commit SHA pinning (`sha_pinning_required: true`), restrict execution to GitHub-owned actions plus an explicit minimal allowlist, require maintainer approval for all external fork pull requests, and default `GITHUB_TOKEN` permissions to read-only (`permissions: {}` at workflow top level).
+- Continuous SAST, dependency, and runtime auditing: Pull requests and main-branch builds are scanned by CodeQL (`python`, `cpp`, and `actions` with `security-extended`, enforced by a `main` ruleset code-scanning gate), `zizmor` workflow security analysis, GitHub Dependency Review, ClusterFuzzLite (ASan/UBSan), OpenSSF Scorecard, and `step-security/harden-runner` Linux egress auditing. Dependabot version updates use a 7-day supply-chain cooldown (security updates bypass cooldown immediately).
 
 ### Verifying downloaded distributions
 
